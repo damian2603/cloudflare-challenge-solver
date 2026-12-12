@@ -1,0 +1,89 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create or update
+        required: true
+        default: v1
+
+permissions:
+  contents: write
+
+env:
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev clang cmake pkg-config libssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build cf-solve
+        run: cargo build --release --bin cf-solve
+      - name: Package
+        run: tar -czf cf-solve-linux-x86_64.tar.gz -C target/release cf-solve
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cf-solve-linux-x86_64
+          path: cf-solve-linux-x86_64.tar.gz
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev clang cmake pkg-config libssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build cf-solve
+        run: cargo build --release --bin cf-solve
+      - name: Package
+        run: tar -czf cf-solve-linux-aarch64.tar.gz -C target/release cf-solve
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cf-solve-linux-aarch64
+          path: cf-solve-linux-aarch64.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build cf-solve
+        run: cargo build --release --bin cf-solve
+      - name: Package
+        shell: powershell
+        run: Compress-Archive target/release/cf-solve.exe cf-solve-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cf-solve-windows-x86_64
+          path: cf-solve-windows-x86_64.zip
+
+# NOTE: no native Android build - rusty_v8 publishes no aarch64-linux-android
+# prebuilt for v152.x (404). The linux-aarch64 build above covers Termux
+# Ubuntu proot guests, which run glibc binaries.
+  release:
+    needs: [linux, linux-arm64, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: List downloaded assets
+        run: ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            *.tar.gz
+            *.zip
+          fail_on_unmatched_files: true

@@ -1,0 +1,109 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch, tag, or commit to build
+        required: true
+        default: feature/upstream-pr-2-embedded-turnstile
+        type: string
+  push:
+    branches:
+      - feature/upstream-pr-2-embedded-turnstile
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - "src/**"
+      - .github/workflows/build-windows-exe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-exe-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build cf-solve.exe (Windows x64)
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: 2
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+
+      - name: Install LLVM / Clang for bindgen
+        shell: pwsh
+        run: |
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          $libclang = Join-Path $llvmBin "libclang.dll"
+
+          if (-not (Test-Path $libclang)) {
+            winget install --id LLVM.LLVM --exact --silent --accept-source-agreements --accept-package-agreements
+          }
+
+          if (-not (Test-Path $libclang)) {
+            throw "libclang.dll was not found at $libclang. LLVM installation did not complete."
+          }
+
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "LIBCLANG_PATH=$llvmBin`n", $utf8)
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$llvmBin`n", $utf8)
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release executable
+        run: cargo build --locked --release --bin cf-solve --target x86_64-pc-windows-msvc
+
+      - name: Prepare executable and checksum
+        shell: pwsh
+        run: |
+          $exe = "target\x86_64-pc-windows-msvc\release\cf-solve.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Build finished without producing $exe"
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe "dist\cf-solve.exe"
+
+          $hash = (Get-FileHash "dist\cf-solve.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  cf-solve.exe" | Set-Content "dist\SHA256SUMS.txt" -Encoding ascii
+
+          @"
+          cloudflare-challenge-solver - Windows x64
+          
+          Executable: cf-solve.exe
+          SHA-256: $hash
+
+          Example:
+            .\cf-solve.exe https://example.com --wait 30
+
+          Embedded mode:
+            .\cf-solve.exe https://example.com --embedded --json
+
+          Note: embedded mode's hybrid transport uses curl.exe. Windows 10/11 normally
+          includes curl.exe; make sure it is available in PATH.
+          "@ | Set-Content "dist\README.txt" -Encoding utf8
+
+      - name: Upload cf-solve.exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: cf-solve-windows-x86_64
+          path: |
+            dist/cf-solve.exe
+            dist/SHA256SUMS.txt
+            dist/README.txt
+          if-no-files-found: error
+          retention-days: 14

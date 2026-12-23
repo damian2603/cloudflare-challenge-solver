@@ -83,7 +83,9 @@ pub fn enter(session: Arc<Session>) {
 /// on the calling thread. Without the wrap the zone stays process wide and the first one wins.
 pub mod zone {
   use std::cell::RefCell;
+  #[cfg(target_os = "linux")]
   use std::ffi::c_void;
+  #[cfg(target_os = "linux")]
   use std::mem::MaybeUninit;
   use std::sync::atomic::{AtomicBool, Ordering};
   use std::sync::OnceLock;

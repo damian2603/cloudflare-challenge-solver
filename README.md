@@ -66,6 +66,9 @@ cargo build --release
 | `--synthetic` | composes a fresh coherent identity from the seed |
 | `--unsafe-gpu` | lets that identity use another Apple GPU class |
 | `--clearance` | print the request headers to reuse, instead of the body |
+| `--embedded` | run a normal page and handle an embedded Turnstile widget |
+| `--eval-file <path>` | evaluate a JavaScript file in the page context (embedded mode) |
+| `--json` | print the result as one JSON object |
 | `--rounds <n>` | challenges to solve in one call, default 3 |
 | `--v8-flags <flags>` | passed to V8 |
 | `--repeat <n>` `--concurrency <n>` | load mode, one seed per solve, prints aggregate stats |

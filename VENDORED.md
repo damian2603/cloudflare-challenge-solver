@@ -19,3 +19,5 @@
   and embedded mode reuses a live frame realm for a repeated iframe URL instead of leaking a
   new one per watchdog retry. Without the flag, behavior is unchanged. Needs `CF_HEAP_MB=512`
   on ad-heavy player pages.
+
+- Compatibility backport from main commit `bacbc60e9c339778af383563d57f16666190b580` (2026-12-16): restore iterable-based `Blob` construction, binary-safe `fetch`/`XMLHttpRequest` request bodies (`Blob`, `ArrayBuffer`, and views), shared `sequence_values`, and the upstream `Content-Type` header behavior. These changes are integrated without removing the embedded-mode, MessageChannel, module/worker, capture, or hybrid-transport additions.

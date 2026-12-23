@@ -351,7 +351,7 @@ h!(crypto_subtle(scope, args, rv) {
   Ok(())
 });
 
-fn bytes_of<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>) -> Option<Vec<u8>> {
+pub(crate) fn bytes_of<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>) -> Option<Vec<u8>> {
   if let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(value) {
     let mut bytes = vec![0u8; view.byte_length()];
     view.copy_contents(&mut bytes);
@@ -390,9 +390,8 @@ h!(subtle_digest(scope, args, rv) {
 
 h!(blob_constructor(scope, args, rv) {
   let mut bytes = Vec::new();
-  if let Ok(parts) = v8::Local::<v8::Array>::try_from(args.get(0)) {
-    for index in 0..parts.length() {
-      let Some(part) = parts.get_index(scope, index) else { continue };
+  if !args.get(0).is_undefined() {
+    for part in sequence_values(scope, args.get(0), "Failed to construct 'Blob'")? {
       if part.is_string() {
         bytes.extend(part.to_rust_string_lossy(scope).into_bytes());
       } else if let Some(data) = bytes_of(scope, part) {

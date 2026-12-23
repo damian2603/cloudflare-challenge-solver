@@ -90,13 +90,30 @@ fn set_state(id: ObjId, state: u16) {
   host::data_mut::<XhrData, _>(id, |data| data.state = state);
 }
 
+fn extract_body<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>, headers: &mut Vec<(String, String)>) -> Vec<u8> {
+  let is_binary = value.is_array_buffer() || value.is_array_buffer_view();
+  let blob = if is_binary { None } else { value.to_object(scope).filter(|_| value.is_object()).and_then(|object| host::obj_id(scope, object)).and_then(|id| host::data_ref::<crate::impls::misc::BlobData, _>(id, |blob| (blob.bytes.clone(), blob.kind.clone()))) };
+  let (bytes, content_type) = match blob {
+    Some((bytes, kind)) => (bytes, Some(kind).filter(|kind| !kind.is_empty())),
+    None if is_binary => (crate::impls::misc::bytes_of(scope, value).unwrap_or_default(), None),
+    None => (value.to_rust_string_lossy(scope).into_bytes(), Some("text/plain;charset=UTF-8".to_string())),
+  };
+  if let Some(content_type) = content_type {
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+      headers.push(("content-type".into(), content_type));
+    }
+  }
+  bytes
+}
+
 h!(xhr_send(scope, args, rv) {
   let id = host::this_obj(scope, args)?;
   let (realm, method, url, headers, state) = this_xhr(scope, args, |data| (data.realm, data.method.clone(), data.url.clone(), data.headers.clone(), data.state))?;
   if state != 1 {
     return Err(Throw::Dom("InvalidStateError", "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.".into()));
   }
-  let body = if args.length() > 0 && !args.get(0).is_null_or_undefined() && method != "GET" && method != "HEAD" { Some(arg_string(scope, args, 0)?.into_bytes()) } else { None };
+  let mut headers = headers;
+  let body = if args.length() > 0 && !args.get(0).is_null_or_undefined() && method != "GET" && method != "HEAD" { Some(extract_body(scope, args.get(0), &mut headers)) } else { None };
   this_xhr(scope, args, |data| data.send_flag = true)?;
   let (label, referrer) = with(|host| (host.realms[realm as usize].label, host.realms[realm as usize].url.clone()));
   let request = Request { method, url: url.clone(), headers, body: body.clone(), context: label, kind: "xhr", referrer: Some(referrer) };
@@ -290,7 +307,7 @@ pub fn fetch<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackAr
   };
   let init = args.get(1);
   let method = dict_string(scope, init, "method").unwrap_or_else(|| "GET".into()).to_ascii_uppercase();
-  let body = dict_value(scope, init, "body").map(|value| value.to_rust_string_lossy(scope).into_bytes());
+  let body_value = dict_value(scope, init, "body").filter(|value| !value.is_null_or_undefined());
   let mut headers = Vec::new();
   if let Some(header_value) = dict_value(scope, init, "headers") {
     if let Some(object) = header_value.to_object(scope) {
@@ -303,6 +320,7 @@ pub fn fetch<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackAr
       }
     }
   }
+  let body = body_value.map(|value| extract_body(scope, value, &mut headers));
   let credentials = dict_string(scope, init, "credentials");
   if credentials.as_deref() == Some("omit") {
     headers.push(("x-credentials".into(), "omit".into()));

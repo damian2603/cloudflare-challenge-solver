@@ -183,3 +183,26 @@ pub fn call_function<'s>(scope: &mut v8::PinScope<'s, '_>, function: v8::Local<'
   }
   result.map(|value| v8::Local::new(tc, value))
 }
+
+pub fn sequence_values<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>, context: &str) -> Result<Vec<v8::Local<'s, v8::Value>>, Throw> {
+  let not_sequence = || Throw::Type(format!("{context}: The provided value cannot be converted to a sequence."));
+  let object = value.to_object(scope).filter(|_| value.is_object()).ok_or_else(not_sequence)?;
+  let iterator_key = v8::Symbol::get_iterator(scope);
+  let method = object.get(scope, iterator_key.into()).ok_or(Throw::Pending)?;
+  let method = v8::Local::<v8::Function>::try_from(method).map_err(|_| not_sequence())?;
+  let iterator = method.call(scope, object.into(), &[]).ok_or(Throw::Pending)?;
+  let iterator = iterator.to_object(scope).filter(|_| iterator.is_object()).ok_or_else(|| Throw::Type("Result of the Symbol.iterator method is not an object".into()))?;
+  let next = get_prop(scope, iterator, "next").ok_or(Throw::Pending)?;
+  let next = v8::Local::<v8::Function>::try_from(next).map_err(|_| Throw::Type("next is not a function".into()))?;
+  let mut values = Vec::new();
+  loop {
+    let step = next.call(scope, iterator.into(), &[]).ok_or(Throw::Pending)?;
+    let step = step.to_object(scope).filter(|_| step.is_object()).ok_or_else(|| Throw::Type(format!("Iterator result {} is not an object", step.to_rust_string_lossy(scope))))?;
+    let done = get_prop(scope, step, "done").ok_or(Throw::Pending)?;
+    if done.boolean_value(scope) {
+      return Ok(values);
+    }
+    values.push(get_prop(scope, step, "value").ok_or(Throw::Pending)?);
+  }
+}
+

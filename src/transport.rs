@@ -171,7 +171,7 @@ pub fn headers_for(profile: &Profile, jar: &Jar, request: &Request) -> Vec<(Stri
     add(name, hint(name));
   }
   if request.body.is_some() {
-    add("content-type", Some(request_header("content-type").unwrap_or_else(|| "text/plain;charset=UTF-8".into())));
+    add("content-type", request_header("content-type"));
   }
   add("cf-chl-ra", request_header("cf-chl-ra"));
   for name in &order[4..] {

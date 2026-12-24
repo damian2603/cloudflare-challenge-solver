@@ -22,6 +22,10 @@ pub struct Options {
   pub synthetic: bool,
   pub allow_gpu_swap: bool,
   pub embedded: bool,
+  /// Render a standalone Turnstile widget at the hostname in url, without fetching that URL.
+  pub sitekey: Option<String>,
+  pub turnstile_action: Option<String>,
+  pub turnstile_cdata: Option<String>,
   /// Embedded mode (local patch): script evaluated in the page realm after
   /// load; its async result is polled from `window.__cfEvalResult`.
   pub eval_script: Option<String>,
@@ -47,6 +51,9 @@ impl fmt::Debug for Options {
       .field("synthetic", &self.synthetic)
       .field("allow_gpu_swap", &self.allow_gpu_swap)
       .field("embedded", &self.embedded)
+      .field("sitekey", &self.sitekey.as_ref().map(|_| "<set>"))
+      .field("turnstile_action", &self.turnstile_action)
+      .field("turnstile_cdata", &self.turnstile_cdata.as_ref().map(|_| "<set>"))
       .field("eval_script", &self.eval_script.as_ref().map(|script| script.len()))
       .field("max_rounds", &self.max_rounds)
       .field("request_timeout", &self.request_timeout)
@@ -60,7 +67,7 @@ impl fmt::Debug for Options {
 
 impl Options {
   pub fn new(url: impl Into<String>) -> Self {
-    Options { url: url.into(), wait: DEFAULT_WAIT, machine: None, proxy: None, v8_flags: None, seed: None, country: None, detect_country: false, synthetic: false, allow_gpu_swap: false, embedded: false, eval_script: None, transport: None, max_rounds: DEFAULT_ROUNDS, request_timeout: None, document_wait: None, traffic: None, cancel: None }
+    Options { url: url.into(), wait: DEFAULT_WAIT, machine: None, proxy: None, v8_flags: None, seed: None, country: None, detect_country: false, synthetic: false, allow_gpu_swap: false, embedded: false, sitekey: None, turnstile_action: None, turnstile_cdata: None, eval_script: None, transport: None, max_rounds: DEFAULT_ROUNDS, request_timeout: None, document_wait: None, traffic: None, cancel: None }
   }
 
   pub fn with_wait(mut self, wait: Duration) -> Self {
@@ -154,6 +161,11 @@ impl Options {
     self.embedded = true;
     self
   }
+
+  /// Render a standalone Turnstile widget instead of loading the target page.
+  pub fn with_sitekey(mut self, sitekey: impl Into<String>) -> Self { self.sitekey = Some(sitekey.into()); self }
+  pub fn with_turnstile_action(mut self, action: impl Into<String>) -> Self { self.turnstile_action = Some(action.into()); self }
+  pub fn with_turnstile_cdata(mut self, cdata: impl Into<String>) -> Self { self.turnstile_cdata = Some(cdata.into()); self }
 
   pub fn with_eval_script(mut self, script: impl Into<String>) -> Self {
     self.eval_script = Some(script.into());

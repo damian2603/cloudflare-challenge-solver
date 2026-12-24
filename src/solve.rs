@@ -34,6 +34,19 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   let started = Instant::now();
   let target = url::Url::parse(&options.url).map_err(|error| Error::Target(error.to_string()))?;
   let host_name = target.host_str().filter(|host| !host.is_empty()).ok_or_else(|| Error::Target("no host".into()))?.to_string();
+  if let Some(sitekey) = options.sitekey.as_deref() {
+    if sitekey.trim().is_empty() {
+      return Err(Error::Target("sitekey cannot be empty".into()));
+    }
+    if options.turnstile_action.as_ref().is_some_and(|action| action.chars().count() > 32) {
+      return Err(Error::Target("Turnstile action must be at most 32 characters".into()));
+    }
+    if options.turnstile_cdata.as_ref().is_some_and(|cdata| cdata.chars().count() > 255) {
+      return Err(Error::Target("Turnstile cdata must be at most 255 characters".into()));
+    }
+  } else if options.turnstile_action.is_some() || options.turnstile_cdata.is_some() {
+    return Err(Error::Target("--action and --cdata require --sitekey".into()));
+  }
   if let Some(proxy) = &options.proxy {
     transport::check_proxy(proxy).map_err(Error::Proxy)?;
   }

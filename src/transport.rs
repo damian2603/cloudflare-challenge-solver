@@ -326,7 +326,10 @@ impl crate::http::Transport for HybridTransport {
     let host = url::Url::parse(&request.url).ok().and_then(|parsed| parsed.host_str().map(str::to_string)).unwrap_or_default();
     if host == "challenges.cloudflare.com" {
       let client = self.client.clone();
+      let method_label = request.method.clone();
+      let url_label = request.url.clone();
       std::thread::spawn(move || {
+        let started = std::time::Instant::now();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
         let result = match runtime {
           Ok(runtime) => runtime.block_on(async move {
@@ -347,14 +350,26 @@ impl crate::http::Transport for HybridTransport {
             if let Some(body) = &request.body {
               builder = builder.body(body.clone());
             }
-            let response = builder.send().await.map_err(|error| error.to_string())?;
+            let response = tokio::time::timeout(std::time::Duration::from_secs(15), builder.send())
+              .await
+              .map_err(|_| format!("request timed out after 15s: {}", request.url))?
+              .map_err(|error| format!("request failed: {error}"))?;
             let status = response.status().as_u16();
             let headers: Vec<(String, String)> = response.headers().iter().map(|(name, value)| (name.as_str().to_ascii_lowercase(), value.to_str().unwrap_or_default().to_string())).collect();
-            let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+            let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), response.bytes())
+              .await
+              .map_err(|_| format!("response body timed out after 15s: {}", request.url))?
+              .map_err(|error| format!("response body failed: {error}"))?;
             Ok::<crate::http::HttpResponse, String>(crate::http::HttpResponse::new(status, headers, bytes.to_vec()))
           }),
           Err(error) => Err(error.to_string()),
         };
+        if std::env::var_os("CF_LOG").is_some() {
+          match &result {
+            Ok(response) => eprintln!("         hybrid {method_label} {url_label} -> {} ({} bytes, {:.0} ms)", response.status, response.body.len(), started.elapsed().as_secs_f64() * 1000.0),
+            Err(reason) => eprintln!("         hybrid {method_label} {url_label} failed after {:.0} ms: {reason}", started.elapsed().as_secs_f64() * 1000.0),
+          }
+        }
         match result {
           Ok(response) => reply.respond(response),
           Err(reason) => reply.fail(reason),

@@ -11,6 +11,7 @@ on:
   push:
     branches:
       - feature/upstream-pr-2-embedded-turnstile
+      - test/official-turnstile-chromium
     paths:
       - Cargo.toml
       - Cargo.lock

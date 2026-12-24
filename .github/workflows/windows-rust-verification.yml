@@ -1,0 +1,81 @@
+name: Windows Rust verification
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - ".github/workflows/windows-rust-verification.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - ".github/workflows/windows-rust-verification.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure LLVM for bindgen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          $libclang = Join-Path $llvmBin "libclang.dll"
+          if (-not (Test-Path $libclang)) {
+            throw "libclang.dll was not found at $libclang"
+          }
+          "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run library unit tests
+        shell: pwsh
+        run: cargo test --locked --lib --target x86_64-pc-windows-msvc
+
+      - name: Build release executable
+        shell: pwsh
+        run: cargo build --locked --release --bin cf-solve --target x86_64-pc-windows-msvc
+
+      - name: Prepare executable and checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target\x86_64-pc-windows-msvc\release\cf-solve.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Build output not found: $exe"
+          }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Copy-Item $exe "dist\cf-solve.exe" -Force
+          $hash = (Get-FileHash "dist\cf-solve.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  cf-solve.exe" | Set-Content "dist\SHA256SUMS.txt" -Encoding ascii
+          Write-Host "SHA256 $hash"
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: cf-solve-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

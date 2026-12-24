@@ -292,7 +292,7 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
   let action_json = action.map(|value| format!(",action:{}", serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))).unwrap_or_default();
   let cdata_json = cdata.map(|value| format!(",cData:{}", serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))).unwrap_or_default();
   let html = r#"<!doctype html><html><head><meta charset="utf-8"><title>Turnstile</title>
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
 </head><body><main><div id="cf-turnstile-widget"></div></main>
 <script>
 (function() {

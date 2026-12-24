@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Turnstile browser smoke test</title>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
+</head>
+<body>
+  <main>
+    <h1>Turnstile browser smoke test</h1>
+    <div id="turnstile-widget"></div>
+    <output id="test-state">boot</output>
+  </main>
+
+  <script>
+    (function () {
+      const result = window.__turnstileSmoke = {
+        state: "boot",
+        apiAvailable: false,
+        readyCalled: false,
+        renderCalled: false,
+        widgetId: null,
+        token: null,
+        error: null
+      };
+      const stateOutput = document.getElementById("test-state");
+
+      function setState(state, error) {
+        result.state = state;
+        if (error !== undefined && error !== null) {
+          result.error = String(error).slice(0, 240);
+        }
+        stateOutput.textContent = state;
+      }
+
+      try {
+        result.apiAvailable = Boolean(
+          window.turnstile &&
+          typeof window.turnstile.ready === "function" &&
+          typeof window.turnstile.render === "function"
+        );
+
+        if (!result.apiAvailable) {
+          setState("api-unavailable", "Turnstile API or required methods are unavailable");
+          return;
+        }
+
+        window.turnstile.ready(function () {
+          result.readyCalled = true;
+          setState("ready");
+
+          try {
+            result.widgetId = window.turnstile.render("#turnstile-widget", {
+              sitekey: "1x00000000000000000000AA",
+              callback: function (token) {
+                result.token = token;
+                setState("success");
+              },
+              "error-callback": function (code) {
+                setState("error-callback", code);
+              },
+              "unsupported-callback": function () {
+                setState("unsupported");
+              },
+              "expired-callback": function () {
+                setState("expired");
+              },
+              "timeout-callback": function () {
+                setState("timeout");
+              }
+            });
+            result.renderCalled = true;
+            if (result.state === "ready") {
+              setState("rendered");
+            }
+          } catch (error) {
+            setState("render-threw", error);
+          }
+        });
+      } catch (error) {
+        setState("ready-threw", error);
+      }
+    })();
+  </script>
+</body>
+</html>

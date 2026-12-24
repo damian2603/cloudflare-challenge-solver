@@ -400,9 +400,63 @@ fn message_shape<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'s, v8::V
   format!("object{{{}{more}}}", fields.join(","))
 }
 
+fn is_turnstile_unsupported_message(source_url: &str, event: &str, reason: &str) -> bool {
+  source_url.starts_with("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")
+    && event == "reject"
+    && reason == "unsupported_browser"
+}
+
+#[cfg(test)]
+mod turnstile_message_tests {
+  use super::is_turnstile_unsupported_message;
+
+  #[test]
+  fn matches_only_cloudflare_unsupported_reject_messages() {
+    assert!(is_turnstile_unsupported_message(
+      "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/",
+      "reject",
+      "unsupported_browser"
+    ));
+    assert!(!is_turnstile_unsupported_message(
+      "https://example.com/cdn-cgi/challenge-platform/",
+      "reject",
+      "unsupported_browser"
+    ));
+    assert!(!is_turnstile_unsupported_message(
+      "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/",
+      "food",
+      "unsupported_browser"
+    ));
+    assert!(!is_turnstile_unsupported_message(
+      "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/",
+      "reject",
+      "other"
+    ));
+  }
+}
+
 pub fn post_message<'s>(scope: &mut v8::PinScope<'s, '_>, source: RealmId, target: RealmId, data: v8::Local<'s, v8::Value>, target_origin: &str) -> Result<(), Throw> {
-  let (source_origin, realm_origin, closed) = with(|host| (host.realms[source as usize].origin.clone(), host.realms[target as usize].origin.clone(), host.realms[target as usize].closed));
+  let (source_origin, realm_origin, closed, source_url) = with(|host| (
+    host.realms[source as usize].origin.clone(),
+    host.realms[target as usize].origin.clone(),
+    host.realms[target as usize].closed,
+    host.realms[source as usize].url.clone()
+  ));
   let copy = clone_value(scope, data, target)?;
+  if copy.is_object() {
+    if let Some(object) = copy.to_object(scope) {
+      let event_key: v8::Local<v8::Value> = v8_str(scope, "event").into();
+      let reason_key: v8::Local<v8::Value> = v8_str(scope, "reason").into();
+      let event = object.get(scope, event_key).map(|value| value.to_rust_string_lossy(scope)).unwrap_or_default();
+      let reason = object.get(scope, reason_key).map(|value| value.to_rust_string_lossy(scope)).unwrap_or_default();
+      if is_turnstile_unsupported_message(&source_url, &event, &reason) {
+        host::with(|host| {
+          host.misc.insert("turnstile-unsupported-browser", Box::new(true));
+        });
+        host::log("Turnstile iframe reported unsupported_browser");
+      }
+    }
+  }
   if closed || !origin_matches(target_origin, &source_origin, &realm_origin)? {
     host::log(format!("message dropped {source}->{target} target_origin={target_origin} source={source_origin} target={realm_origin}"));
     return Ok(());

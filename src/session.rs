@@ -30,9 +30,11 @@ impl Session {
     Session::on_machine(seed, identity, crate::machine::default_machine(), None)
   }
 
-  /// A session on its own machine directory and time zone. Every thread that enters it sees
-  /// that machine's recorded files and that zone as the ICU default, so sessions on different
-  /// machines and zones solve concurrently in one process.
+  /// A session on its own machine directory and requested time zone.
+  ///
+  /// ICU time-zone isolation is per-thread on Linux builds that enable the symbol
+  /// wrapper in build.rs. On other platforms ICU's default zone is process-wide;
+  /// conflicting session zones are rejected by zone::claim().
   pub fn on_machine(seed: u64, identity: Option<Identity>, machine: &'static crate::machine::Machine, time_zone: Option<String>) -> Arc<Session> {
     Arc::new(Session { seed, drift: Sample::now(seed), identity, jar: Arc::new(Mutex::new(Jar::new())), machine, time_zone, exit: RwLock::new(None), halt: OnceLock::new(), cancel: OnceLock::new() })
   }
@@ -74,7 +76,10 @@ pub fn enter(session: Arc<Session>) {
   CURRENT.with(|current| *current.borrow_mut() = Some(session));
 }
 
-/// Per-thread ICU default time zone.
+/// ICU default time-zone handling.
+///
+/// Linux builds with the linker wrapper provide per-thread zones. Other platforms
+/// retain ICU's process-wide default and reject attempts to claim a conflicting zone.
 ///
 /// V8 reads the zone through `icu::TimeZone::createDefault()` (the per-isolate Date cache,
 /// `Intl.DateTimeFormat` without a timeZone option, `Date.prototype.toLocale*String`), and ICU

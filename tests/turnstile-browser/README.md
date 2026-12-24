@@ -35,3 +35,26 @@ npm test
 ```
 
 The test page is served only on `127.0.0.1:4173`. No secret key is used.
+
+## Worker diagnostics (Windows CMD)
+
+The Rust runtime can optionally save the JavaScript source and basic metadata
+for each Worker it executes. This is disabled by default. From the directory
+containing `cf-solve.exe`:
+
+```cmd
+mkdir worker-dump 2>nul
+set CF_LOG=1
+set CF_DUMP_WORKERS=worker-dump
+cf-solve.exe "https://example.com/" --sitekey "1x00000000000000000000AA" --wait 20 > cf-turnstile-debug.log 2>&1
+set CF_LOG=
+set CF_DUMP_WORKERS=
+type cf-turnstile-debug.log
+dir worker-dump
+```
+
+Each worker is saved as `worker-N.js` with a companion `worker-N.json`
+describing its URL, module mode, execution path, and source size. Dump files
+may contain third-party JavaScript; keep them local and review them before
+sharing. These diagnostics do not change Worker execution or alter Turnstile
+results.

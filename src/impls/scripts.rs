@@ -379,6 +379,7 @@ fn fetch_script<'s>(scope: &mut v8::PinScope<'s, '_>, node: NodeId, url: String,
     Box::new(move |scope, response| {
       match response {
         Ok(response) if (200..300).contains(&response.status) => {
+          host::log(format!("script response HTTP {} {} bytes {}", response.status, response.body.len(), &url[..url.len().min(120)]));
           let source = String::from_utf8_lossy(&response.body).into_owned();
           match slot {
             Some(slot) => store_ready(scope, realm, slot, QueuedExec::External { node, source: Some(source), url }),
@@ -388,10 +389,20 @@ fn fetch_script<'s>(scope: &mut v8::PinScope<'s, '_>, node: NodeId, url: String,
             }
           }
         }
-        _ => match slot {
-          Some(slot) => store_ready(scope, realm, slot, QueuedExec::External { node, source: None, url }),
-          None => fire_element_event(scope, node, "error"),
-        },
+        Ok(response) => {
+          host::log(format!("script fetch returned HTTP {}: {}", response.status, &url[..url.len().min(120)]));
+          match slot {
+            Some(slot) => store_ready(scope, realm, slot, QueuedExec::External { node, source: None, url }),
+            None => fire_element_event(scope, node, "error"),
+          }
+        }
+        Err(reason) => {
+          host::log(format!("script fetch failed: {reason}: {}", &url[..url.len().min(120)]));
+          match slot {
+            Some(slot) => store_ready(scope, realm, slot, QueuedExec::External { node, source: None, url }),
+            None => fire_element_event(scope, node, "error"),
+          }
+        }
       }
       release_load(scope, realm);
     }),

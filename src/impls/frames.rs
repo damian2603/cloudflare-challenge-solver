@@ -402,6 +402,7 @@ fn message_shape<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'s, v8::V
 
 fn is_turnstile_unsupported_message(source_url: &str, event: &str, reason: &str) -> bool {
   source_url.starts_with("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")
+    && source_url.contains("/turnstile/")
     && event == "reject"
     && reason == "unsupported_browser"
 }
@@ -443,12 +444,24 @@ pub fn post_message<'s>(scope: &mut v8::PinScope<'s, '_>, source: RealmId, targe
     host.realms[source as usize].url.clone()
   ));
   let copy = clone_value(scope, data, target)?;
+  if closed || !origin_matches(target_origin, &source_origin, &realm_origin)? {
+    host::log(format!("message dropped {source}->{target} target_origin={target_origin} source={source_origin} target={realm_origin}"));
+    return Ok(());
+  }
   if copy.is_object() {
     if let Some(object) = copy.to_object(scope) {
       let event_key: v8::Local<v8::Value> = v8_str(scope, "event").into();
       let reason_key: v8::Local<v8::Value> = v8_str(scope, "reason").into();
-      let event = object.get(scope, event_key).map(|value| value.to_rust_string_lossy(scope)).unwrap_or_default();
-      let reason = object.get(scope, reason_key).map(|value| value.to_rust_string_lossy(scope)).unwrap_or_default();
+      let event_value = object.get(scope, event_key);
+      let event = match event_value {
+        Some(value) if value.is_string() => value.to_rust_string_lossy(scope),
+        _ => String::new(),
+      };
+      let reason_value = object.get(scope, reason_key);
+      let reason = match reason_value {
+        Some(value) if value.is_string() => value.to_rust_string_lossy(scope),
+        _ => String::new(),
+      };
       if is_turnstile_unsupported_message(&source_url, &event, &reason) {
         host::with(|host| {
           host.misc.insert("turnstile-unsupported-browser", Box::new(true));
@@ -456,10 +469,6 @@ pub fn post_message<'s>(scope: &mut v8::PinScope<'s, '_>, source: RealmId, targe
         host::log("Turnstile iframe reported unsupported_browser");
       }
     }
-  }
-  if closed || !origin_matches(target_origin, &source_origin, &realm_origin)? {
-    host::log(format!("message dropped {source}->{target} target_origin={target_origin} source={source_origin} target={realm_origin}"));
-    return Ok(());
   }
   if host::with(|host| host.log) {
     host::log(format!("message {source}->{target} target_origin={target_origin} {}", message_shape(scope, copy)));

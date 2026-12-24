@@ -5,6 +5,7 @@ use crate::h;
 use crate::host::{self, with, Backing, EventData, Realm, RealmKind};
 use crate::impls::Entry;
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Instant;
 
 thread_local! {
@@ -20,6 +21,7 @@ pub struct WorkerData {
   pub threaded: bool,
   pub module: bool,
   pub name: String,
+  pub created_at: Instant,
 }
 
 fn create_worker_realm<'s>(scope: &mut v8::PinScope<'s, '_>, owner: RealmId, url: &str, worker: ObjId) -> RealmId {
@@ -51,6 +53,34 @@ fn create_worker_realm<'s>(scope: &mut v8::PinScope<'s, '_>, owner: RealmId, url
   with(|host| host.objects[window as usize].wrapper = Some(global_handle));
   bindings::install_globals(scope, global, true);
   realm
+}
+
+/// Persist worker source only when explicitly requested with CF_DUMP_WORKERS.
+/// This is diagnostic output; it does not alter worker execution or page state.
+pub(crate) fn dump_worker_source(worker: ObjId, url: &str, module: bool, execution: &str, source: &str) {
+  let Ok(directory) = std::env::var("CF_DUMP_WORKERS") else { return };
+  let root = Path::new(&directory);
+  if let Err(error) = std::fs::create_dir_all(root) {
+    host::log(format!("worker dump directory unavailable: {error}"));
+    return;
+  }
+  let stem = format!("worker-{worker}");
+  if let Err(error) = std::fs::write(root.join(format!("{stem}.js")), source) {
+    host::log(format!("worker source dump failed: {error}"));
+    return;
+  }
+  let metadata = serde_json::json!({
+    "worker_id": worker,
+    "url": url,
+    "module": module,
+    "execution": execution,
+    "source_bytes": source.len()
+  });
+  if let Err(error) = std::fs::write(root.join(format!("{stem}.json")), serde_json::to_vec_pretty(&metadata).unwrap_or_default()) {
+    host::log(format!("worker metadata dump failed: {error}"));
+  } else {
+    host::log(format!("worker dump saved: {stem}.js and {stem}.json"));
+  }
 }
 
 fn worker_owner(realm: RealmId) -> Option<ObjId> {
@@ -121,16 +151,23 @@ fn deliver_to_worker<'s>(scope: &mut v8::PinScope<'s, '_>, realm: RealmId, worke
 }
 
 fn start<'s>(scope: &mut v8::PinScope<'s, '_>, worker: ObjId, source: String) {
-  let Some((owner, url, terminated, module)) = host::data_ref::<WorkerData, _>(worker, |data| (data.owner, data.url.clone(), data.terminated, data.module)) else { return };
+  let Some((owner, url, terminated, module, created_at)) = host::data_ref::<WorkerData, _>(worker, |data| (data.owner, data.url.clone(), data.terminated, data.module, data.created_at)) else { return };
   if terminated {
     return;
   }
   let realm = create_worker_realm(scope, owner, &url, worker);
-  host::log(format!("worker started realm {realm} {} bytes", source.len()));
+  let elapsed_ms = created_at.elapsed().as_secs_f64() * 1000.0;
+  dump_worker_source(worker, &url, module, "inline", &source);
+  host::log(format!("worker started realm {realm} {} bytes after {elapsed_ms:.1} ms (inline, module={module})", source.len()));
+  let previous_errors = host::with(|host| host.errors.len());
   if module {
     crate::impls::scripts::load_and_evaluate_module(scope, realm, &url, Some(source));
   } else {
     host::run_script(scope, realm, &source, &url, 0, 0);
+  }
+  let worker_errors = host::with(|host| host.errors.iter().skip(previous_errors).cloned().collect::<Vec<_>>());
+  for error in worker_errors {
+    host::log(format!("worker realm {realm} script error: {}", &error[..error.len().min(500)]));
   }
   let inbox = host::data_mut::<WorkerData, _>(worker, |data| {
     data.realm = Some(realm);
@@ -170,7 +207,7 @@ h!(worker_constructor(scope, args, rv) {
   } else {
     (false, String::new())
   };
-  let id = host::adopt_this(scope, args.this(), Backing::Data(Box::new(WorkerData { owner, realm: None, inbox: Vec::new(), terminated: false, url: resolved.clone(), threaded: false, module, name: worker_name })));
+  let id = host::adopt_this(scope, args.this(), Backing::Data(Box::new(WorkerData { owner, realm: None, inbox: Vec::new(), terminated: false, url: resolved.clone(), threaded: false, module, name: worker_name, created_at: Instant::now() })));
   host::log(format!("worker created {}", &resolved[..resolved.len().min(90)]));
   match blob {
     Some((bytes, _)) => {

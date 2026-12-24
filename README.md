@@ -66,7 +66,7 @@ cargo build --release
 | `--synthetic` | composes a fresh coherent identity from the seed |
 | `--unsafe-gpu` | lets that identity use another Apple GPU class |
 | `--clearance` | print the request headers to reuse, instead of the body |
-| `--embedded` | run a normal page and handle an embedded Turnstile widget |
+| `--embedded` / `--turnstile` | page mode: load a normal page, pass a Cloudflare challenge if present, and run its Turnstile widget |
 | `--sitekey <key>` | render a standalone Turnstile widget at the hostname in `<url>` without fetching the target page |
 | `--action <value>` | optional Turnstile action for sitekey mode |
 | `--cdata <value>` | optional Turnstile cData for sitekey mode |
@@ -84,7 +84,15 @@ Sitekey mode example (the hostname in the URL must be authorized for the sitekey
 ./target/release/cf-solve https://example.com/login --sitekey 0x4AAAA... --wait 60 --json
 ```
 
-In this mode the target URL is used only as the synthetic document URL; its page is not fetched. The solver explicitly loads the Turnstile API and renders one widget. `--action` and `--cdata` are optional and should be supplied only when the target widget uses them.
+In this mode the target URL is used only as the synthetic document URL; its page is not fetched. The solver explicitly loads the Turnstile API and renders one widget. The hostname must be allowed for the sitekey. `--action` (maximum 32 characters) and `--cdata` (maximum 255 characters) are optional and must match the values expected by the target site's verification logic.
+
+Page mode loads the actual page and lets its own widget render:
+
+```sh
+./target/release/cf-solve https://example.com/login --turnstile --wait 60 --json
+```
+
+With `--json`, Turnstile mode includes `token`, `mode` (`sitekey` or `page`), `sitekey`, `action`, `cdata` and a compact `verdict` (`passed` or `escalated` on successful widget completion). The token is returned to the caller; the solver does not submit the target site's form for you.
 
 ## Site suite
 

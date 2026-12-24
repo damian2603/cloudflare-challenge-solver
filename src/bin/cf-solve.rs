@@ -39,6 +39,18 @@ fn main() -> ExitCode {
           "cookies": outcome.clearance.cookies.iter().map(|(name, value)| serde_json::json!({"name": name, "value": value})).collect::<Vec<_>>(),
           "exit": outcome.exit.as_ref().map(|exit| serde_json::json!({"address": exit.address, "country": exit.country, "colo": exit.colo})),
           "turnstile_token": outcome.turnstile_token,
+          "token": outcome.turnstile_token,
+          "mode": if options.sitekey.is_some() { Some("sitekey") } else if options.embedded { Some("page") } else { None },
+          "sitekey": options.sitekey.as_deref(),
+          "action": options.turnstile_action.as_deref(),
+          "cdata": options.turnstile_cdata.as_deref(),
+          "verdict": match outcome.verdict {
+            research_cf::Verdict::Escalated => "escalated",
+            research_cf::Verdict::Passed | research_cf::Verdict::Unchallenged => "passed",
+            research_cf::Verdict::Failed => "failed",
+            research_cf::Verdict::Blocked => "blocked",
+            research_cf::Verdict::NotCleared => "not_cleared",
+          },
           "eval_result": outcome.eval_result,
           "stream_url": outcome.stream_url,
           "captured": outcome.captured.iter().map(|c| serde_json::json!({"method": c.method, "url": c.url, "status": c.status, "body": c.body})).collect::<Vec<_>>(),
@@ -230,7 +242,7 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
       "--clearance" | "--minimal" | "--json" => {
         index += 1;
       }
-      "--embedded" => {
+      "--embedded" | "--turnstile" => {
         embedded = true;
         index += 1;
       }

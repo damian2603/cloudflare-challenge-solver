@@ -264,7 +264,7 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
   let sitekey_json = serde_json::to_string(sitekey).unwrap_or_else(|_| "\"\"".into());
   let action_json = action.map(|value| format!(",action:{}", serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))).unwrap_or_default();
   let cdata_json = cdata.map(|value| format!(",cData:{}", serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))).unwrap_or_default();
-  format!(r#"<!doctype html><html><head><meta charset="utf-8"><title>Turnstile</title>
+  let html = r#"<!doctype html><html><head><meta charset="utf-8"><title>Turnstile</title>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head><body><main><div id="cf-turnstile-widget"></div></main>
 <script>
@@ -277,7 +277,7 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
       window.turnstile.ready(function() {
         try {
           window.__cfWidgetId = window.turnstile.render('#cf-turnstile-widget', {
-            sitekey: ${sitekey_json}${action_json}${cdata_json},
+            sitekey: __SITEKEY____ACTION____CDATA__,
             theme: 'auto',
             callback: function(token) {
               window.__cfTurnstileToken = token;
@@ -293,7 +293,8 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
   }
   mount();
 })();
-</script></body></html>"#)
+</script></body></html>"#;
+  html.replace("__SITEKEY__", &sitekey_json).replace("__ACTION__", &action_json).replace("__CDATA__", &cdata_json)
 }
 
 fn target_host(url: &str) -> String {

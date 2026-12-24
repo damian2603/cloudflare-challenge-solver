@@ -376,6 +376,30 @@ fn target_host(url: &str) -> String {
   url::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default()
 }
 
+fn is_turnstile_unsupported(diagnostics: &str) -> bool {
+  serde_json::from_str::<serde_json::Value>(diagnostics)
+    .ok()
+    .and_then(|value| value.get("state").and_then(serde_json::Value::as_str).map(|state| state == "unsupported"))
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod turnstile_diagnostic_tests {
+  use super::is_turnstile_unsupported;
+
+  #[test]
+  fn detects_explicit_unsupported_state() {
+    assert!(is_turnstile_unsupported(r#"{"state":"unsupported","api":true}"#));
+  }
+
+  #[test]
+  fn does_not_match_other_or_malformed_states() {
+    assert!(!is_turnstile_unsupported(r#"{"state":"render-returned"}"#));
+    assert!(!is_turnstile_unsupported(r#"{"state":"error-callback"}"#));
+    assert!(!is_turnstile_unsupported("not-json"));
+  }
+}
+
 /// Embedded mode (local patch, see VENDORED.md): drive a normal page until
 /// its Turnstile widget completes (token appears or the page navigates, e.g.
 /// the callback submits a form) or the deadline passes. The widget iframe is
@@ -399,7 +423,11 @@ fn embedded_loop<'s>(scope: &mut v8::PinScope<'s, '_>, realm: crate::dom::RealmI
           let current = value.to_rust_string_lossy(scope);
           if last_turnstile_diagnostics.as_deref() != Some(&current) {
             host::log(format!("turnstile diagnostics {current}"));
-            last_turnstile_diagnostics = Some(current);
+            last_turnstile_diagnostics = Some(current.clone());
+          }
+          if is_turnstile_unsupported(&current) {
+            host::log("Turnstile reported unsupported_browser; stopping this diagnostic run early");
+            return Err(Error::TurnstileUnsupported { elapsed: started.elapsed() });
           }
         }
       }

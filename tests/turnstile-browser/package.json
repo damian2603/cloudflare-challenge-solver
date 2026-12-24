@@ -1,0 +1,12 @@
+{
+  "name": "turnstile-browser-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser-only smoke test for Cloudflare's documented Turnstile test key.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

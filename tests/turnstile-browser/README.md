@@ -9,6 +9,13 @@ The test asserts that a real Chromium browser can load the API, call
 `turnstile.ready()`, render the widget, and receive the documented dummy token
 `XXXX.DUMMY.TOKEN.XXXX`.
 
+The test also attaches a sanitized `turnstile-diagnostics.json` report containing
+the Chromium version, lifecycle state, JavaScript and console errors, failed
+requests, Cloudflare response status codes, iframe events, and an ordered
+timeline. URL query strings and token values are not included in the report.
+The report is attached to the Playwright test result and uploaded by GitHub
+Actions even when the test fails.
+
 This test is intentionally separate from `cf-solve`. It does not use a
 production sitekey, access a protected third-party page, create a production
 token, or attempt to make the custom V8/DOM runtime appear to be a supported

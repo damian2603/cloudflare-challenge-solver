@@ -415,6 +415,10 @@ fn embedded_loop<'s>(scope: &mut v8::PinScope<'s, '_>, realm: crate::dom::RealmI
   let realm_url = host::with(|host| host.realms[realm as usize].url.clone());
   loop {
     stop_if_halted(started)?;
+    if host::with(|host| host.misc.contains_key("turnstile-unsupported-browser")) {
+      host::log("Turnstile reported unsupported_browser in iframe; stopping this diagnostic run early");
+      return Err(Error::TurnstileUnsupported { elapsed: started.elapsed() });
+    }
     if Instant::now() >= next_turnstile_diagnostics {
       next_turnstile_diagnostics = Instant::now() + std::time::Duration::from_secs(1);
       const DIAGNOSTICS: &str = "(() => { try { const d = window.__cfTurnstileDiagnostics; if (!d) return null; return JSON.stringify({state:d.state, attempts:d.mountAttempts, api:d.apiAvailable, readyAvailable:d.readyAvailable, readyCalled:d.readyCalled, renderCalled:d.renderCalled, widgetId:d.widgetId, frames:document.querySelectorAll('iframe').length, callback:d.callbackCalled, expired:d.expired, timedOut:d.timedOut, error:d.error}); } catch (e) { return String(e); } })()";

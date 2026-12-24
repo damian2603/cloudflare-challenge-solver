@@ -93,6 +93,7 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   let mut failed = false;
   let mut errors: Vec<String> = Vec::new();
   let mut last: Option<Round> = None;
+  let mut challenge_rounds = 0usize;
   // Page mode needs one extra pass after solving a front-door challenge so the returned target HTML can run its own widget.
   let round_limit = options.max_rounds.max(1) + usize::from(options.embedded && options.sitekey.is_none());
   for round in 0..round_limit {
@@ -104,7 +105,12 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
     let needs_embedded_followup = (options.embedded || options.sitekey.is_some()) && !done.embedded_processed && !challenged;
     pending = Pending::Carried { url: done.url.clone(), protocol: done.protocol.clone(), headers: done.headers.clone(), body: done.body.clone() };
     last = Some(done);
-    if !challenged && !needs_embedded_followup {
+    if challenged {
+      challenge_rounds += 1;
+      if challenge_rounds >= options.max_rounds.max(1) {
+        break;
+      }
+    } else if !needs_embedded_followup {
       break;
     }
     if needs_embedded_followup {

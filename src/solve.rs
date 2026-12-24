@@ -22,6 +22,7 @@ struct Round {
   escalated: bool,
   failed: bool,
   unchallenged: bool,
+  embedded_processed: bool,
   errors: Vec<String>,
 }
 
@@ -92,18 +93,25 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   let mut failed = false;
   let mut errors: Vec<String> = Vec::new();
   let mut last: Option<Round> = None;
-  for round in 0..options.max_rounds.max(1) {
+  // Page mode needs one extra pass after solving a front-door challenge so the returned target HTML can run its own widget.
+  let round_limit = options.max_rounds.max(1) + usize::from(options.embedded && options.sitekey.is_none());
+  for round in 0..round_limit {
     let done = in_thread(&session, options, &outgoing, pending, started)?;
     escalated |= done.escalated;
     failed |= done.failed;
     errors.extend(done.errors.clone());
     let challenged = challenge_page(done.status, &done.headers, &done.body);
+    let needs_embedded_followup = (options.embedded || options.sitekey.is_some()) && !done.embedded_processed && !challenged;
     pending = Pending::Carried { url: done.url.clone(), protocol: done.protocol.clone(), headers: done.headers.clone(), body: done.body.clone() };
     last = Some(done);
-    if !challenged {
+    if !challenged && !needs_embedded_followup {
       break;
     }
-    host::log(format!("round {} ended on another challenge after {:.0} ms", round + 1, started.elapsed().as_secs_f64() * 1000.0));
+    if needs_embedded_followup {
+      host::log("challenge cleared; continuing with the target page's embedded Turnstile widget");
+    } else {
+      host::log(format!("round {} ended on another challenge after {:.0} ms", round + 1, started.elapsed().as_secs_f64() * 1000.0));
+    }
   }
   let done = last.ok_or_else(|| Error::Unsolved { elapsed: started.elapsed(), script_errors: errors.clone() })?;
   let challenged = challenge_page(done.status, &done.headers, &done.body);
@@ -212,7 +220,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
       };
       host::log(format!("document {} {} bytes at {:.0} ms", response.status, response.body.len(), started.elapsed().as_secs_f64() * 1000.0));
       if !challenge_page(response.status, &response.headers, &response.body) && !options.embedded && options.sitekey.is_none() {
-        return Ok(Round { eval_result: None, stream_url: None, turnstile_token: None, captured: Vec::new(), status: response.status, protocol: response.protocol, url: response.url, headers: response.headers, body: response.body, escalated: false, failed: false, unchallenged: true, errors: Vec::new() });
+        return Ok(Round { eval_result: None, stream_url: None, turnstile_token: None, captured: Vec::new(), status: response.status, protocol: response.protocol, url: response.url, headers: response.headers, body: response.body, escalated: false, failed: false, unchallenged: true, embedded_processed: false, errors: Vec::new() });
       }
       response
     }
@@ -242,7 +250,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
     let escalated = impls::trace::has_message("interactiveBegin");
     let failed = impls::trace::has_message("fail");
     return Ok(match navigated {
-      Some(Navigated { status, protocol, url, headers, body }) => Round { eval_result, stream_url, turnstile_token, captured, status, protocol, url, headers, body, escalated, failed, unchallenged: false, errors },
+      Some(Navigated { status, protocol, url, headers, body }) => Round { eval_result, stream_url, turnstile_token, captured, status, protocol, url, headers, body, escalated, failed, unchallenged: false, embedded_processed: true, errors },
       None => Round { eval_result, stream_url, turnstile_token, captured, status: page.status, protocol: page.protocol.clone(), url: page.url.clone(), headers: page.headers.clone(), body: page.body.clone(), escalated, failed, unchallenged: false, errors },
     });
   }
@@ -269,7 +277,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
   };
   let turnstile_token = impls::interact::turnstile_token(realm);
   let captured = net::take_captured();
-  Ok(Round { eval_result: None, stream_url: None, turnstile_token, captured, status, protocol, url, headers, body, escalated, failed, unchallenged: false, errors })
+  Ok(Round { eval_result: None, stream_url: None, turnstile_token, captured, status, protocol, url, headers, body, escalated, failed, unchallenged: false, embedded_processed: false, errors })
 }
 
 /// A synthetic page whose origin is the requested URL. The target page is never fetched.

@@ -326,7 +326,6 @@ impl crate::http::Transport for HybridTransport {
     let host = url::Url::parse(&request.url).ok().and_then(|parsed| parsed.host_str().map(str::to_string)).unwrap_or_default();
     if host == "challenges.cloudflare.com" {
       let client = self.client.clone();
-      let reply_host = url.clone();
       let method_label = request.method.clone();
       let url_label = request.url.clone();
       let fallback_request = request.clone();

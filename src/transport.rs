@@ -358,7 +358,21 @@ impl crate::http::Transport for HybridTransport {
               .map_err(|_| format!("request timed out after 15s: {}", request.url))?
               .map_err(|error| format!("request failed: {error:?}"))?;
             let status = response.status().as_u16();
-            let headers: Vec<(String, String)> = response.headers().iter().map(|(name, value)| (name.as_str().to_ascii_lowercase(), value.to_str().unwrap_or_default().to_string())).collect();
+            let mut headers: Vec<(String, String)> = Vec::new();
+            for (name, value) in response.headers() {
+              let name = name.as_str().to_ascii_lowercase();
+              let value = value.to_str().unwrap_or_default().to_string();
+              // Preserve every Set-Cookie header independently: combining them
+              // with commas corrupts Expires attributes and the cookie jar.
+              if name == "set-cookie" {
+                headers.push((name, value));
+              } else if let Some((_, existing)) = headers.iter_mut().find(|(existing, _)| *existing == name) {
+                existing.push_str(", ");
+                existing.push_str(&value);
+              } else {
+                headers.push((name, value));
+              }
+            }
             let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), response.bytes())
               .await
               .map_err(|_| format!("response body timed out after 15s: {}", request.url))?

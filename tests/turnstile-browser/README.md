@@ -13,8 +13,9 @@ The test also attaches a sanitized `turnstile-diagnostics.json` report containin
 the Chromium version, lifecycle state, JavaScript and console errors, failed
 requests, Cloudflare response status codes, iframe events, and an ordered
 timeline. URL query strings and token values are not included in the report.
-The report is attached to the Playwright test result and uploaded by GitHub
-Actions even when the test fails.
+The report is attached to the Playwright test result, written to
+`turnstile-diagnostics.json`, and uploaded by GitHub Actions even when the
+test fails.
 
 This test is intentionally separate from `cf-solve`. It does not use a
 production sitekey, access a protected third-party page, create a production

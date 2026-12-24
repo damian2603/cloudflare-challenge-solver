@@ -1,0 +1,51 @@
+name: Turnstile browser smoke
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "tests/turnstile-browser/**"
+      - ".github/workflows/turnstile-browser-smoke.yml"
+  pull_request:
+    paths:
+      - "tests/turnstile-browser/**"
+      - ".github/workflows/turnstile-browser-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chromium-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: tests/turnstile-browser
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install test dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Turnstile smoke test
+        run: npm test
+
+      - name: Upload Playwright diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: turnstile-browser-smoke-results
+          path: tests/turnstile-browser/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

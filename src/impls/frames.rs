@@ -370,6 +370,9 @@ fn message_shape<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'s, v8::V
   let Some(names) = object.get_own_property_names(scope, Default::default()) else {
     return "object(?)".into();
   };
+  let event_name = object.get(scope, v8_str(scope, "event")).and_then(|value| {
+    if value.is_string() { Some(value.to_rust_string_lossy(scope)) } else { None }
+  });
   let mut fields = Vec::new();
   for index in 0..names.length().min(12) {
     let Some(key) = names.get_index(scope, index) else { continue };
@@ -380,6 +383,14 @@ fn message_shape<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'s, v8::V
     };
     if name == "event" && value.is_string() {
       fields.push(format!("event={}", value.to_rust_string_lossy(scope)));
+    } else if name == "reason" && event_name.as_deref() == Some("reject") && value.is_string() {
+      // Cloudflare's reject reason is useful for diagnosing Turnstile startup,
+      // but keep it bounded and strip control/unexpected characters.
+      let reason = value.to_rust_string_lossy(scope);
+      let safe: String = reason.chars().take(96).map(|ch| {
+        if ch.is_ascii_alphanumeric() || " .,:;_-/()[]".contains(ch) { ch } else { '?' }
+      }).collect();
+      fields.push(format!("reason={safe:?}"));
     } else {
       fields.push(format!("{name}:{}", message_value_kind(scope, value)));
     }

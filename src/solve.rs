@@ -298,27 +298,89 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
 (function() {
   window.__cfTurnstileToken = null;
   window.__cfTurnstileError = null;
-  function mount() {
-    if (!window.turnstile || typeof window.turnstile.render !== 'function') { setTimeout(mount, 50); return; }
+  var diagnostics = window.__cfTurnstileDiagnostics = {
+    state: 'boot', mountAttempts: 0, apiAvailable: false, readyAvailable: false,
+    readyCalled: false, renderCalled: false, widgetId: null, frameCount: 0,
+    callbackCalled: false, expired: false, timedOut: false, error: null
+  };
+  function fail(stage, error) {
+    diagnostics.state = stage;
+    diagnostics.error = String(error);
+    window.__cfTurnstileError = diagnostics.error;
+  }
+  function saveToken(token) {
+    if (typeof token !== 'string' || token.length === 0) return;
+    window.__cfTurnstileToken = token;
+    diagnostics.callbackCalled = true;
+    diagnostics.state = 'token-received';
+    var input = document.querySelector('input[name="cf-turnstile-response"]');
+    if (!input) {
+      input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'cf-turnstile-response';
+      document.body.appendChild(input);
+    }
+    input.value = token;
+  }
+  function pollResponse() {
     try {
-      window.turnstile.ready(function() {
+      var api = window.turnstile;
+      if (api && diagnostics.widgetId !== null && typeof api.getResponse === 'function') {
+        var response = api.getResponse(diagnostics.widgetId);
+        if (typeof response === 'string' && response.length) saveToken(response);
+      }
+      diagnostics.frameCount = document.querySelectorAll('iframe').length;
+    } catch (error) {
+      diagnostics.responsePollError = String(error);
+    }
+    setTimeout(pollResponse, 250);
+  }
+  function mount() {
+    diagnostics.mountAttempts++;
+    var api = window.turnstile;
+    diagnostics.apiAvailable = !!api;
+    diagnostics.readyAvailable = !!api && typeof api.ready === 'function';
+    if (!api || typeof api.render !== 'function') {
+      diagnostics.state = 'waiting-api';
+      setTimeout(mount, 50);
+      return;
+    }
+    if (!diagnostics.readyAvailable) {
+      fail('ready-unavailable', 'turnstile.ready is not a function');
+      return;
+    }
+    if (diagnostics.readyRequested) return;
+    diagnostics.readyRequested = true;
+    diagnostics.state = 'waiting-ready';
+    try {
+      api.ready(function() {
+        diagnostics.readyCalled = true;
+        diagnostics.state = 'ready';
         try {
-          window.__cfWidgetId = window.turnstile.render('#cf-turnstile-widget', {
+          diagnostics.renderCalled = true;
+          window.__cfWidgetId = api.render('#cf-turnstile-widget', {
             sitekey: __SITEKEY____ACTION____CDATA__,
             theme: 'auto',
-            callback: function(token) {
-              window.__cfTurnstileToken = token;
-              var input = document.querySelector('input[name="cf-turnstile-response"]');
-              if (!input) { input = document.createElement('input'); input.type = 'hidden'; input.name = 'cf-turnstile-response'; document.body.appendChild(input); }
-              input.value = token;
-            },
-            'error-callback': function(code) { window.__cfTurnstileError = String(code); }
+            callback: saveToken,
+            'error-callback': function(code) { fail('error-callback', code); },
+            'expired-callback': function() { diagnostics.expired = true; diagnostics.state = 'expired'; },
+            'timeout-callback': function() { diagnostics.timedOut = true; diagnostics.state = 'timed-out'; },
+            'before-interactive-callback': function() { diagnostics.state = 'before-interactive'; },
+            'after-interactive-callback': function() { diagnostics.state = 'after-interactive'; },
+            'unsupported-callback': function() { diagnostics.state = 'unsupported'; }
           });
-        } catch (error) { window.__cfTurnstileError = String(error); }
+          diagnostics.widgetId = window.__cfWidgetId == null ? null : window.__cfWidgetId;
+          diagnostics.state = 'render-returned';
+        } catch (error) {
+          fail('render-threw', error);
+        }
       });
-    } catch (error) { window.__cfTurnstileError = String(error); }
+    } catch (error) {
+      fail('ready-threw', error);
+    }
   }
   mount();
+  pollResponse();
 })();
 </script></body></html>"#;
   html.replace("__SITEKEY__", &sitekey_json).replace("__ACTION__", &action_json).replace("__CDATA__", &cdata_json)
@@ -338,9 +400,24 @@ fn embedded_loop<'s>(scope: &mut v8::PinScope<'s, '_>, realm: crate::dom::RealmI
   let mut stream_url: Option<String> = None;
   let mut eval_result: Option<String> = None;
   let mut token_at: Option<Instant> = None;
+  let mut last_turnstile_diagnostics: Option<String> = None;
+  let mut next_turnstile_diagnostics = Instant::now();
   let realm_url = host::with(|host| host.realms[realm as usize].url.clone());
   loop {
     stop_if_halted(started)?;
+    if Instant::now() >= next_turnstile_diagnostics {
+      next_turnstile_diagnostics = Instant::now() + std::time::Duration::from_secs(1);
+      const DIAGNOSTICS: &str = "(() => { try { const d = window.__cfTurnstileDiagnostics; if (!d) return null; return JSON.stringify({state:d.state, attempts:d.mountAttempts, api:d.apiAvailable, readyAvailable:d.readyAvailable, readyCalled:d.readyCalled, renderCalled:d.renderCalled, widgetId:d.widgetId, frames:d.frameCount, callback:d.callbackCalled, expired:d.expired, timedOut:d.timedOut, error:d.error, responsePollError:d.responsePollError}); } catch (e) { return String(e); } })()";
+      if let Some(value) = host::run_script(scope, realm, DIAGNOSTICS, &realm_url, 0, 0) {
+        if !value.is_null_or_undefined() {
+          let current = value.to_rust_string_lossy(scope);
+          if last_turnstile_diagnostics.as_deref() != Some(&current) {
+            host::log(format!("turnstile diagnostics {current}"));
+            last_turnstile_diagnostics = Some(current);
+          }
+        }
+      }
+    }
     if let Some(navigated) = impls::interact::navigation_done() {
       return Ok((Some(navigated), token, stream_url, clicked, token_at.is_some(), eval_result));
     }
@@ -358,7 +435,8 @@ fn embedded_loop<'s>(scope: &mut v8::PinScope<'s, '_>, realm: crate::dom::RealmI
     if token.is_none() {
       token = impls::interact::turnstile_token(realm);
       if token.is_none() {
-        if let Some(value) = host::run_script(scope, realm, "typeof window.__cfTurnstileToken === 'string' ? window.__cfTurnstileToken : null", &realm_url, 0, 0) {
+        const READ_TOKEN: &str = "(() => { try { if (typeof window.__cfTurnstileToken === 'string' && window.__cfTurnstileToken.length) return window.__cfTurnstileToken; const api = window.turnstile; const id = window.__cfWidgetId; if (api && id != null && typeof api.getResponse === 'function') { const value = api.getResponse(id); return typeof value === 'string' && value.length ? value : null; } } catch (_) {} return null; })()";
+        if let Some(value) = host::run_script(scope, realm, READ_TOKEN, &realm_url, 0, 0) {
           if !value.is_null_or_undefined() {
             token = Some(value.to_rust_string_lossy(scope));
           }

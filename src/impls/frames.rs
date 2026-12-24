@@ -347,20 +347,57 @@ fn origin_matches(target_origin: &str, source_origin: &str, realm_origin: &str) 
   }
 }
 
+fn message_value_kind(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<v8::Value>) -> String {
+  if value.is_undefined() { "undefined".into() }
+  else if value.is_null() { "null".into() }
+  else if value.is_string() { format!("string({} chars)", value.to_rust_string_lossy(scope).len()) }
+  else if value.is_number() { "number".into() }
+  else if value.is_boolean() { "boolean".into() }
+  else if value.is_function() { "function".into() }
+  else if value.is_array() {
+    format!("array({})", v8::Local::<v8::Array>::try_from(value).map(|array| array.length()).unwrap_or(0))
+  } else if value.is_object() { "object".into() }
+  else { "other".into() }
+}
+
+fn message_shape<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'s, v8::Value>) -> String {
+  if !data.is_object() {
+    return message_value_kind(scope, data);
+  }
+  let Some(object) = data.to_object(scope) else {
+    return message_value_kind(scope, data);
+  };
+  let Some(names) = object.get_own_property_names(scope, Default::default()) else {
+    return "object(?)".into();
+  };
+  let mut fields = Vec::new();
+  for index in 0..names.length().min(12) {
+    let Some(key) = names.get_index(scope, index) else { continue };
+    let name = key.to_rust_string_lossy(scope);
+    let Some(value) = object.get(scope, key) else {
+      fields.push(format!("{name}:unreadable"));
+      continue;
+    };
+    if name == "event" && value.is_string() {
+      fields.push(format!("event={}", value.to_rust_string_lossy(scope)));
+    } else {
+      fields.push(format!("{name}:{}", message_value_kind(scope, value)));
+    }
+  }
+  let more = if names.length() > 12 { ",…" } else { "" };
+  format!("object{{{}{more}}}", fields.join(","))
+}
+
 pub fn post_message<'s>(scope: &mut v8::PinScope<'s, '_>, source: RealmId, target: RealmId, data: v8::Local<'s, v8::Value>, target_origin: &str) -> Result<(), Throw> {
   let (source_origin, realm_origin, closed) = with(|host| (host.realms[source as usize].origin.clone(), host.realms[target as usize].origin.clone(), host.realms[target as usize].closed));
   let copy = clone_value(scope, data, target)?;
   if closed || !origin_matches(target_origin, &source_origin, &realm_origin)? {
-    host::log(format!("message dropped {source}->{target} origin {target_origin}"));
+    host::log(format!("message dropped {source}->{target} target_origin={target_origin} source={source_origin} target={realm_origin}"));
     return Ok(());
   }
   let copy = v8::Global::new(scope, copy);
   if host::with(|host| host.log) {
-    let summary = {
-      let local = v8::Local::new(scope, &copy);
-      local.to_object(scope).filter(|_| local.is_object()).and_then(|object| get_prop(scope, object, "event")).map(|value| value.to_rust_string_lossy(scope)).unwrap_or_default()
-    };
-    host::log(format!("message {source}->{target} event={summary}"));
+    host::log(format!("message {source}->{target} target_origin={target_origin} {}", message_shape(scope, data)));
   }
   crate::impls::trace::message(scope, source, target, &copy);
   host::queue_task(

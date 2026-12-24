@@ -57,13 +57,58 @@ fn worker_owner(realm: RealmId) -> Option<ObjId> {
   with(|host| host.misc.get("worker-owners").and_then(|value| value.downcast_ref::<Vec<(RealmId, ObjId)>>()).and_then(|owners| owners.iter().find(|(worker, _)| *worker == realm).map(|(_, owner)| *owner)))
 }
 
-fn deliver_to_worker(realm: RealmId, data: v8::Global<v8::Value>) {
-  host::log(format!("message to worker realm {realm}"));
+fn queue_worker_message<'s>(scope: &mut v8::PinScope<'s, '_>, worker: ObjId, data: v8::Local<'s, v8::Value>) -> Result<(), Throw> {
+  let (owner, terminated) = host::data_ref::<WorkerData, _>(worker, |data| (data.owner, data.terminated)).ok_or(Throw::Type("Illegal invocation".into()))?;
+  if terminated {
+    return Ok(());
+  }
+  let copy = crate::impls::frames::clone_value(scope, data, owner)?;
+  let copy = v8::Global::new(scope, copy);
+  host::queue_task(
+    owner,
+    Box::new(move |scope| {
+      if host::data_ref::<WorkerData, _>(worker, |data| data.terminated).unwrap_or(true) {
+        return;
+      }
+      let stamp = crate::impls::performance::now(owner);
+      let mut event = EventData::new("message", false, false, true, stamp);
+      event.data = Some(copy);
+      let (event_id, _) = crate::impls::events::create_event(scope, owner, "MessageEvent", event);
+      crate::impls::events::dispatch(scope, worker, event_id);
+    }),
+  );
+  Ok(())
+}
+
+fn deliver_to_worker<'s>(scope: &mut v8::PinScope<'s, '_>, realm: RealmId, worker: ObjId, data: v8::Global<v8::Value>) {
+  let local = v8::Local::new(scope, &data);
+  let description = if local.is_string() {
+    format!("string({} chars)", local.to_rust_string_lossy(scope).len())
+  } else if local.is_array() {
+    format!("array({})", v8::Local::<v8::Array>::try_from(local).map(|array| array.length()).unwrap_or(0))
+  } else if local.is_object() {
+    "object".to_string()
+  } else {
+    "primitive".to_string()
+  };
+  host::log(format!("message to worker realm {realm}: {description}"));
   host::queue_task(
     realm,
     Box::new(move |scope| {
       if with(|host| host.realms[realm as usize].closed) {
         return;
+      }
+      let local = v8::Local::new(scope, &data);
+      if crate::impls::pow::enabled() && local.is_string() {
+        let program = local.to_rust_string_lossy(scope);
+        if let Some(job) = crate::impls::pow::parse(&program) {
+          host::log(format!("native proof of work intercepted in inline worker realm {realm}"));
+          let reply = crate::impls::pow::answer(scope, &job);
+          if let Err(error) = queue_worker_message(scope, worker, reply.into()) {
+            host::log(format!("inline worker PoW reply failed: {error:?}"));
+          }
+          return;
+        }
       }
       let stamp = crate::impls::performance::now(realm);
       let mut event = EventData::new("message", false, false, true, stamp);
@@ -100,7 +145,7 @@ fn start<'s>(scope: &mut v8::PinScope<'s, '_>, worker: ObjId, source: String) {
         Err(_) => continue,
       }
     };
-    deliver_to_worker(realm, copy);
+    deliver_to_worker(scope, realm, worker, copy);
   }
 }
 
@@ -196,7 +241,7 @@ h!(worker_post_message(scope, args, rv) {
     Some(realm) => {
       let copy = crate::impls::frames::clone_value(scope, args.get(0), realm)?;
       let copy = v8::Global::new(scope, copy);
-      deliver_to_worker(realm, copy);
+      deliver_to_worker(scope, realm, id, copy);
     }
     None => {
       let owner = host::realm_of_context(scope);
@@ -230,23 +275,8 @@ h!(global_post_message(scope, args, rv) {
   }
   let realm = crate::impls::window::this_realm(scope, args);
   let Some(worker) = worker_owner(realm) else { return Ok(()) };
-  let owner = with(|host| host.objects[worker as usize].realm);
-  let copy = crate::impls::frames::clone_value(scope, args.get(0), owner)?;
-  let copy = v8::Global::new(scope, copy);
   host::log(format!("message from worker realm {realm}"));
-  host::queue_task(
-    owner,
-    Box::new(move |scope| {
-      if host::data_ref::<WorkerData, _>(worker, |data| data.terminated).unwrap_or(true) {
-        return;
-      }
-      let stamp = crate::impls::performance::now(owner);
-      let mut event = EventData::new("message", false, false, true, stamp);
-      event.data = Some(copy);
-      let (event_id, _) = crate::impls::events::create_event(scope, owner, "MessageEvent", event);
-      crate::impls::events::dispatch(scope, worker, event_id);
-    }),
-  );
+  queue_worker_message(scope, worker, args.get(0))?;
   Ok(())
 });
 

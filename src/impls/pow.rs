@@ -172,8 +172,8 @@ fn math_random<'s>(scope: &mut v8::PinScope<'s, '_>) -> f64 {
   v8::Script::compile(scope, source, None).and_then(|script| script.run(scope)).and_then(|value| value.number_value(scope)).unwrap_or(0.5)
 }
 
-/// Answers the job natively and posts the reply once the budget has elapsed, so the page sees the timing of the evaluated program.
-pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, job: &Job) {
+/// Builds the same native reply for both threaded and in-isolate workers.
+pub fn answer<'s>(scope: &mut v8::PinScope<'s, '_>, job: &Job) -> v8::Local<'s, v8::Object> {
   let started = Instant::now();
   let start = (math_random(scope) * 1e4).floor() as u64;
   let jitter = 0.93 + math_random(scope) * 0.14;
@@ -197,8 +197,14 @@ pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, job: &Job) {
   let outer = v8::Object::new(scope);
   let name = v8_str(scope, &job.outer);
   outer.set(scope, name.into(), inner.into());
-  let _ = super::worker_thread::post_to_owner(scope, outer.into());
   crate::host::log(format!("native proof of work: {count} hashes from {start}, {bits} bits, answered after {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
+  outer
+}
+
+/// Answers the job natively and posts the reply once the budget has elapsed, so the page sees the timing of the evaluated program.
+pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, job: &Job) {
+  let reply = answer(scope, job);
+  let _ = super::worker_thread::post_to_owner(scope, reply.into());
 }
 
 #[cfg(test)]

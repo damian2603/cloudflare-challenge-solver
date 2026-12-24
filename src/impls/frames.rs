@@ -347,7 +347,7 @@ fn origin_matches(target_origin: &str, source_origin: &str, realm_origin: &str) 
   }
 }
 
-fn message_value_kind(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<v8::Value>) -> String {
+fn message_value_kind<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>) -> String {
   if value.is_undefined() { "undefined".into() }
   else if value.is_null() { "null".into() }
   else if value.is_string() { format!("string({} chars)", value.to_rust_string_lossy(scope).len()) }
@@ -395,10 +395,10 @@ pub fn post_message<'s>(scope: &mut v8::PinScope<'s, '_>, source: RealmId, targe
     host::log(format!("message dropped {source}->{target} target_origin={target_origin} source={source_origin} target={realm_origin}"));
     return Ok(());
   }
-  let copy = v8::Global::new(scope, copy);
   if host::with(|host| host.log) {
-    host::log(format!("message {source}->{target} target_origin={target_origin} {}", message_shape(scope, data)));
+    host::log(format!("message {source}->{target} target_origin={target_origin} {}", message_shape(scope, copy)));
   }
+  let copy = v8::Global::new(scope, copy);
   crate::impls::trace::message(scope, source, target, &copy);
   host::queue_task(
     target,

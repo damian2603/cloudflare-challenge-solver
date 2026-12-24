@@ -328,6 +328,9 @@ impl crate::http::Transport for HybridTransport {
       let client = self.client.clone();
       let method_label = request.method.clone();
       let url_label = request.url.clone();
+      let fallback_request = request.clone();
+      let fallback_proxy = self.proxy.clone();
+      let fallback_scratch = std::env::temp_dir().join(format!("cf-hybrid-{}-{}", std::process::id(), self.counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
       std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
@@ -353,16 +356,33 @@ impl crate::http::Transport for HybridTransport {
             let response = tokio::time::timeout(std::time::Duration::from_secs(15), builder.send())
               .await
               .map_err(|_| format!("request timed out after 15s: {}", request.url))?
-              .map_err(|error| format!("request failed: {error}"))?;
+              .map_err(|error| format!("request failed: {error:?}"))?;
             let status = response.status().as_u16();
             let headers: Vec<(String, String)> = response.headers().iter().map(|(name, value)| (name.as_str().to_ascii_lowercase(), value.to_str().unwrap_or_default().to_string())).collect();
             let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), response.bytes())
               .await
               .map_err(|_| format!("response body timed out after 15s: {}", request.url))?
-              .map_err(|error| format!("response body failed: {error}"))?;
+              .map_err(|error| format!("response body failed: {error:?}"))?;
             Ok::<crate::http::HttpResponse, String>(crate::http::HttpResponse::new(status, headers, bytes.to_vec()))
           }),
           Err(error) => Err(error.to_string()),
+        };
+        let result = match result {
+          Ok(response) => Ok(response),
+          Err(wreq_error) => {
+            if std::env::var_os("CF_LOG").is_some() {
+              eprintln!("         hybrid wreq failed ({wreq_error}); retrying with curl");
+            }
+            match run_curl(&fallback_request, &fallback_proxy, &fallback_scratch) {
+              Ok(response) => {
+                if std::env::var_os("CF_LOG").is_some() {
+                  eprintln!("         hybrid curl fallback -> {} ({} bytes)", response.status, response.body.len());
+                }
+                Ok(response)
+              }
+              Err(curl_error) => Err(format!("wreq failed: {wreq_error}; curl fallback failed: {curl_error}")),
+            }
+          }
         };
         if std::env::var_os("CF_LOG").is_some() {
           match &result {

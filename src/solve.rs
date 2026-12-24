@@ -251,7 +251,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
     let failed = impls::trace::has_message("fail");
     return Ok(match navigated {
       Some(Navigated { status, protocol, url, headers, body }) => Round { eval_result, stream_url, turnstile_token, captured, status, protocol, url, headers, body, escalated, failed, unchallenged: false, embedded_processed: true, errors },
-      None => Round { eval_result, stream_url, turnstile_token, captured, status: page.status, protocol: page.protocol.clone(), url: page.url.clone(), headers: page.headers.clone(), body: page.body.clone(), escalated, failed, unchallenged: false, errors },
+      None => Round { eval_result, stream_url, turnstile_token, captured, status: page.status, protocol: page.protocol.clone(), url: page.url.clone(), headers: page.headers.clone(), body: page.body.clone(), escalated, failed, unchallenged: false, embedded_processed: true, errors },
     });
   }
   let mut clicked = false;

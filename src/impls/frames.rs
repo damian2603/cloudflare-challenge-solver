@@ -370,7 +370,8 @@ fn message_shape<'s>(scope: &mut v8::PinScope<'s, '_>, data: v8::Local<'s, v8::V
   let Some(names) = object.get_own_property_names(scope, Default::default()) else {
     return "object(?)".into();
   };
-  let event_name = object.get(scope, v8_str(scope, "event")).and_then(|value| {
+  let event_key: v8::Local<v8::Value> = v8_str(scope, "event").into();
+  let event_name = object.get(scope, event_key).and_then(|value| {
     if value.is_string() { Some(value.to_rust_string_lossy(scope)) } else { None }
   });
   let mut fields = Vec::new();

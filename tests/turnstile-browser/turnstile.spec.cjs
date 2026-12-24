@@ -1,4 +1,6 @@
 const { test, expect } = require("@playwright/test");
+const fs = require("node:fs");
+const path = require("node:path");
 
 function safeUrl(value) {
   try {
@@ -129,8 +131,10 @@ test("official Turnstile test key returns the documented dummy token in Chromium
     timeline
   };
 
+  const report = JSON.stringify(diagnostics, null, 2);
+  fs.writeFileSync(path.join(process.cwd(), "turnstile-diagnostics.json"), report, "utf8");
   await testInfo.attach("turnstile-diagnostics.json", {
-    body: Buffer.from(JSON.stringify(diagnostics, null, 2)),
+    body: Buffer.from(report),
     contentType: "application/json"
   });
 

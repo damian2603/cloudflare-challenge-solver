@@ -2,7 +2,7 @@ use research_cf::{Error, Options, Outcome, DEFAULT_TUNNEL};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: cf-solve <url> [--wait seconds] [--machine directory] [--proxy url] [--tunnel] [--seed number] [--country code] [--detect-country] [--synthetic] [--unsafe-gpu] [--embedded] [--eval-file path] [--clearance] [--minimal] [--rounds n] [--refresh n] [--repeat n] [--concurrency n] [--v8-flags flags]";
+const USAGE: &str = "usage: cf-solve <url> [--wait seconds] [--machine directory] [--proxy url] [--tunnel] [--seed number] [--country code] [--detect-country] [--synthetic] [--unsafe-gpu] [--embedded] [--sitekey key] [--action value] [--cdata value] [--eval-file path] [--clearance] [--minimal] [--rounds n] [--refresh n] [--repeat n] [--concurrency n] [--v8-flags flags]";
 
 fn number(arguments: &[String], name: &str) -> usize {
   arguments.iter().position(|argument| argument == name).and_then(|index| arguments.get(index + 1)).and_then(|value| value.parse().ok()).unwrap_or(1)
@@ -193,12 +193,15 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
   let mut synthetic = false;
   let mut unsafe_gpu = false;
   let mut embedded = false;
+  let mut sitekey: Option<String> = None;
+  let mut turnstile_action: Option<String> = None;
+  let mut turnstile_cdata: Option<String> = None;
   let mut eval_file: Option<String> = None;
   let mut index = 0;
   while index < arguments.len() {
     let argument = arguments[index].as_str();
     match argument {
-      "--wait" | "--machine" | "--proxy" | "--v8-flags" | "--seed" | "--country" | "--rounds" | "--refresh" | "--eval-file" => {
+      "--wait" | "--machine" | "--proxy" | "--v8-flags" | "--seed" | "--country" | "--rounds" | "--refresh" | "--eval-file" | "--sitekey" | "--action" | "--cdata" => {
         let value = arguments.get(index + 1).cloned().ok_or_else(|| format!("{argument} needs a value"))?;
         match argument {
           "--wait" => wait = Some(Duration::from_secs_f64(value.parse().map_err(|_| "--wait needs seconds".to_string())?)),
@@ -208,6 +211,9 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
           "--rounds" => rounds = Some(value.parse().map_err(|_| "--rounds needs a number".to_string())?),
           "--refresh" => {}
           "--eval-file" => eval_file = Some(value),
+          "--sitekey" => sitekey = Some(value),
+          "--action" => turnstile_action = Some(value),
+          "--cdata" => turnstile_cdata = Some(value),
           "--country" => country = Some(value),
           _ => v8_flags = Some(value),
         }
@@ -274,9 +280,10 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
   if detect_country {
     options = options.with_detected_country();
   }
-  if embedded {
-    options = options.with_embedded();
-  }
+  if embedded { options = options.with_embedded(); }
+  if let Some(value) = sitekey { options = options.with_sitekey(value); }
+  if let Some(value) = turnstile_action { options = options.with_turnstile_action(value); }
+  if let Some(value) = turnstile_cdata { options = options.with_turnstile_cdata(value); }
   if let Some(path) = &eval_file {
     let content = std::fs::read_to_string(path).map_err(|error| format!("--eval-file: {error}"))?;
     options = options.with_eval_script(content);

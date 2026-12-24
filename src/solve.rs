@@ -167,7 +167,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
   net::set_capture(options.embedded || options.sitekey.is_some());
   impls::frames::set_embedded(options.embedded || options.sitekey.is_some());
   impls::scripts::set_module_proxy(options.proxy.clone());
-  impls::scripts::set_dynamic_import_enabled(options.embedded);
+  impls::scripts::set_dynamic_import_enabled(options.embedded || options.sitekey.is_some());
   if session.exit().is_none() {
     net::send(trace_request(), Box::new(|_scope, response| {
       if let Ok(response) = response {
@@ -330,6 +330,13 @@ fn embedded_loop<'s>(scope: &mut v8::PinScope<'s, '_>, realm: crate::dom::RealmI
     }
     if token.is_none() {
       token = impls::interact::turnstile_token(realm);
+      if token.is_none() {
+        if let Some(value) = host::run_script(scope, realm, "typeof window.__cfTurnstileToken === 'string' ? window.__cfTurnstileToken : null", &realm_url, 0, 0) {
+          if !value.is_null_or_undefined() {
+            token = Some(value.to_rust_string_lossy(scope));
+          }
+        }
+      }
       if token.is_some() && token_at.is_none() {
         token_at = Some(Instant::now());
         host::log("embedded turnstile token captured");

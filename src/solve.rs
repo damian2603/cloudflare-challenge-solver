@@ -300,7 +300,7 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
   window.__cfTurnstileError = null;
   var diagnostics = window.__cfTurnstileDiagnostics = {
     state: 'boot', mountAttempts: 0, apiAvailable: false, readyAvailable: false,
-    readyCalled: false, renderCalled: false, widgetId: null, frameCount: 0,
+    readyCalled: false, renderCalled: false, widgetId: null,
     callbackCalled: false, expired: false, timedOut: false, error: null
   };
   function fail(stage, error) {
@@ -322,19 +322,6 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
     }
     input.value = token;
   }
-  function pollResponse() {
-    try {
-      var api = window.turnstile;
-      if (api && diagnostics.widgetId !== null && typeof api.getResponse === 'function') {
-        var response = api.getResponse(diagnostics.widgetId);
-        if (typeof response === 'string' && response.length) saveToken(response);
-      }
-      diagnostics.frameCount = document.querySelectorAll('iframe').length;
-    } catch (error) {
-      diagnostics.responsePollError = String(error);
-    }
-    setTimeout(pollResponse, 250);
-  }
   function mount() {
     diagnostics.mountAttempts++;
     var api = window.turnstile;
@@ -342,7 +329,7 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
     diagnostics.readyAvailable = !!api && typeof api.ready === 'function';
     if (!api || typeof api.render !== 'function') {
       diagnostics.state = 'waiting-api';
-      setTimeout(mount, 50);
+      setTimeout(mount, 250);
       return;
     }
     if (!diagnostics.readyAvailable) {
@@ -380,7 +367,6 @@ fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) ->
     }
   }
   mount();
-  pollResponse();
 })();
 </script></body></html>"#;
   html.replace("__SITEKEY__", &sitekey_json).replace("__ACTION__", &action_json).replace("__CDATA__", &cdata_json)
@@ -407,7 +393,7 @@ fn embedded_loop<'s>(scope: &mut v8::PinScope<'s, '_>, realm: crate::dom::RealmI
     stop_if_halted(started)?;
     if Instant::now() >= next_turnstile_diagnostics {
       next_turnstile_diagnostics = Instant::now() + std::time::Duration::from_secs(1);
-      const DIAGNOSTICS: &str = "(() => { try { const d = window.__cfTurnstileDiagnostics; if (!d) return null; return JSON.stringify({state:d.state, attempts:d.mountAttempts, api:d.apiAvailable, readyAvailable:d.readyAvailable, readyCalled:d.readyCalled, renderCalled:d.renderCalled, widgetId:d.widgetId, frames:d.frameCount, callback:d.callbackCalled, expired:d.expired, timedOut:d.timedOut, error:d.error, responsePollError:d.responsePollError}); } catch (e) { return String(e); } })()";
+      const DIAGNOSTICS: &str = "(() => { try { const d = window.__cfTurnstileDiagnostics; if (!d) return null; return JSON.stringify({state:d.state, attempts:d.mountAttempts, api:d.apiAvailable, readyAvailable:d.readyAvailable, readyCalled:d.readyCalled, renderCalled:d.renderCalled, widgetId:d.widgetId, frames:document.querySelectorAll('iframe').length, callback:d.callbackCalled, expired:d.expired, timedOut:d.timedOut, error:d.error}); } catch (e) { return String(e); } })()";
       if let Some(value) = host::run_script(scope, realm, DIAGNOSTICS, &realm_url, 0, 0) {
         if !value.is_null_or_undefined() {
           let current = value.to_rust_string_lossy(scope);

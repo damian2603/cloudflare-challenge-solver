@@ -65,6 +65,13 @@ impl Reply {
     let _ = self.sender.send(net::Event::Net(self.id, Ok(decoded)));
   }
 
+  /// Process a response from a custom transport using this reply's cookie jar.
+  /// This keeps custom transports on the same cookie/Client-Hints path as the
+  /// built-in transport.
+  pub fn respond_custom(self, response: HttpResponse) {
+    self.respond(response);
+  }
+
   pub fn fail(self, reason: impl Into<String>) {
     let _ = self.sender.send(net::Event::Net(self.id, Err(reason.into())));
   }

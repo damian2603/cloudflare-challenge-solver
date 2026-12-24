@@ -62,7 +62,7 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   // Embedded mode (local patch, see VENDORED.md): route player hosts through
   // curl and Cloudflare hosts through wreq (see transport::HybridTransport).
   let hybrid_options;
-  let options = if options.embedded && options.transport.is_none() {
+  let options = if (options.embedded || options.sitekey.is_some()) && options.transport.is_none() {
     let mut owned = options.clone();
     owned.transport = Some(Arc::new(transport::HybridTransport::new(options.proxy.clone())));
     hybrid_options = owned;
@@ -72,7 +72,7 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   };
   let outgoing = match options.transport {
     Some(_) => None,
-    None => Some(transport::start(if options.embedded { vec!["*".into(), host_name.clone(), "challenges.cloudflare.com".into()] } else { vec![host_name.clone(), "challenges.cloudflare.com".into()] }, options.proxy.clone(), session.clone(), options.request_timeout, options.traffic.clone())),
+    None => Some(transport::start(if options.embedded || options.sitekey.is_some() { vec!["*".into(), host_name.clone(), "challenges.cloudflare.com".into()] } else { vec![host_name.clone(), "challenges.cloudflare.com".into()] }, options.proxy.clone(), session.clone(), options.request_timeout, options.traffic.clone())),
   };
   let mut pending = Pending::Fetch;
   let mut escalated = false;
@@ -147,7 +147,7 @@ fn in_thread(session: &Arc<Session>, options: &Options, outgoing: &Option<transp
 
 fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pending, started: Instant) -> Result<Round, Error> {
   let session = session::current();
-  impls::scripts::set_module_enabled(options.embedded);
+  impls::scripts::set_module_enabled(options.embedded || options.sitekey.is_some());
   let isolate = &mut new_isolate();
   isolate.set_microtasks_policy(v8::MicrotasksPolicy::Auto);
   isolate.set_modify_code_generation_from_strings_callback(impls::trusted_types::modify_code_generation);
@@ -164,8 +164,8 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
   }
   // Embedded mode (local patch, see VENDORED.md): record page responses and
   // load same-site player frames so an in-page Turnstile widget can run.
-  net::set_capture(options.embedded);
-  impls::frames::set_embedded(options.embedded);
+  net::set_capture(options.embedded || options.sitekey.is_some());
+  impls::frames::set_embedded(options.embedded || options.sitekey.is_some());
   impls::scripts::set_module_proxy(options.proxy.clone());
   impls::scripts::set_dynamic_import_enabled(options.embedded);
   if session.exit().is_none() {
@@ -178,6 +178,11 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
   let deadline = Instant::now() + options.wait;
   let page = match pending {
     Pending::Carried { url, protocol, headers, body } => net::Response { status: 0, headers, body, url, protocol, encoded_size: 0 },
+    Pending::Fetch if options.sitekey.is_some() => {
+      let html = sitekey_document(options.sitekey.as_deref().unwrap_or_default(), options.turnstile_action.as_deref(), options.turnstile_cdata.as_deref());
+      host::log(format!("sitekey mode: generated standalone widget for {}", target_host(&options.url)));
+      net::Response { status: 200, headers: vec![("content-type".into(), "text/html; charset=utf-8".into())], body: html.into_bytes(), url: options.url.clone(), protocol: "http/1.1".into(), encoded_size: 0 }
+    }
     Pending::Fetch => {
       let slot: Rc<RefCell<Option<Result<net::Response, String>>>> = Default::default();
       let document = slot.clone();
@@ -193,7 +198,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
         None => return Err(Error::Document(format!("no response within {:.0} ms", started.elapsed().as_secs_f64() * 1000.0))),
       };
       host::log(format!("document {} {} bytes at {:.0} ms", response.status, response.body.len(), started.elapsed().as_secs_f64() * 1000.0));
-      if !challenge_page(response.status, &response.headers, &response.body) && !options.embedded {
+      if !challenge_page(response.status, &response.headers, &response.body) && !options.embedded && options.sitekey.is_none() {
         return Ok(Round { eval_result: None, stream_url: None, turnstile_token: None, captured: Vec::new(), status: response.status, protocol: response.protocol, url: response.url, headers: response.headers, body: response.body, escalated: false, failed: false, unchallenged: true, errors: Vec::new() });
       }
       response
@@ -206,7 +211,7 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
   impls::scripts::load_document(scope, realm, &html);
   stop_if_halted(started)?;
   let page_challenge = challenge_page(page.status, &page.headers, &page.body);
-  if options.embedded && !page_challenge {
+  if (options.embedded || options.sitekey.is_some()) && !page_challenge {
     if let Some(script) = &options.eval_script {
       let eval_url = host::with(|host| host.realms[realm as usize].url.clone());
       host::run_script(scope, realm, script, &eval_url, 0, 0);
@@ -252,6 +257,47 @@ fn round(options: &Options, outgoing: &Option<transport::Outgoing>, pending: Pen
   let turnstile_token = impls::interact::turnstile_token(realm);
   let captured = net::take_captured();
   Ok(Round { eval_result: None, stream_url: None, turnstile_token, captured, status, protocol, url, headers, body, escalated, failed, unchallenged: false, errors })
+}
+
+/// A synthetic page whose origin is the requested URL. The target page is never fetched.
+fn sitekey_document(sitekey: &str, action: Option<&str>, cdata: Option<&str>) -> String {
+  let sitekey_json = serde_json::to_string(sitekey).unwrap_or_else(|_| "\"\"".into());
+  let action_json = action.map(|value| format!(",action:{}", serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))).unwrap_or_default();
+  let cdata_json = cdata.map(|value| format!(",cData:{}", serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))).unwrap_or_default();
+  format!(r#"<!doctype html><html><head><meta charset="utf-8"><title>Turnstile</title>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+</head><body><main><div id="cf-turnstile-widget"></div></main>
+<script>
+(function() {
+  window.__cfTurnstileToken = null;
+  window.__cfTurnstileError = null;
+  function mount() {
+    if (!window.turnstile || typeof window.turnstile.render !== 'function') { setTimeout(mount, 50); return; }
+    try {
+      window.turnstile.ready(function() {
+        try {
+          window.__cfWidgetId = window.turnstile.render('#cf-turnstile-widget', {
+            sitekey: ${sitekey_json}${action_json}${cdata_json},
+            theme: 'auto',
+            callback: function(token) {
+              window.__cfTurnstileToken = token;
+              var input = document.querySelector('input[name="cf-turnstile-response"]');
+              if (!input) { input = document.createElement('input'); input.type = 'hidden'; input.name = 'cf-turnstile-response'; document.body.appendChild(input); }
+              input.value = token;
+            },
+            'error-callback': function(code) { window.__cfTurnstileError = String(code); }
+          });
+        } catch (error) { window.__cfTurnstileError = String(error); }
+      });
+    } catch (error) { window.__cfTurnstileError = String(error); }
+  }
+  mount();
+})();
+</script></body></html>"#)
+}
+
+fn target_host(url: &str) -> String {
+  url::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default()
 }
 
 /// Embedded mode (local patch, see VENDORED.md): drive a normal page until

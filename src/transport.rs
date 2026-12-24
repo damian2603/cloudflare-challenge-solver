@@ -333,71 +333,74 @@ impl crate::http::Transport for HybridTransport {
       let fallback_scratch = std::env::temp_dir().join(format!("cf-hybrid-{}-{}", std::process::id(), self.counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
       std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
-        let result = match runtime {
-          Ok(runtime) => runtime.block_on(async move {
-            let method = wreq::Method::from_bytes(request.method.as_bytes()).map_err(|error| error.to_string())?;
-            let mut builder = client.request(method, request.url.as_str());
-            let mut map = wreq::header::HeaderMap::new();
-            let mut order = wreq::header::OrigHeaderMap::new();
-            for (name, value) in &request.headers {
-              if name.eq_ignore_ascii_case("content-length") {
-                continue;
+
+        // curl.exe is the known-good path for challenges.cloudflare.com on
+        // Windows (the native Schannel client succeeds where this wreq path
+        // can fail during SendRequest). Try it first; retain wreq as a
+        // fallback for systems where curl is unavailable or blocked.
+        let result: Result<crate::http::HttpResponse, String> =
+          match run_curl(&fallback_request, &fallback_proxy, &fallback_scratch) {
+            Ok(response) => {
+              if std::env::var_os("CF_LOG").is_some() {
+                eprintln!("         hybrid Cloudflare curl primary -> {} ({} bytes)", response.status, response.body.len());
               }
-              if let (Ok(name), Ok(value)) = (wreq::header::HeaderName::from_bytes(name.as_bytes()), wreq::header::HeaderValue::from_str(value)) {
-                order.insert(name.clone());
-                map.append(name, value);
+              Ok(response)
+            }
+            Err(curl_error) => {
+              if std::env::var_os("CF_LOG").is_some() {
+                eprintln!("         hybrid Cloudflare curl primary failed ({curl_error}); trying wreq");
               }
+              let wreq_result = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => runtime.block_on(async move {
+                  let method = wreq::Method::from_bytes(request.method.as_bytes()).map_err(|error| error.to_string())?;
+                  let mut builder = client.request(method, request.url.as_str());
+                  let mut map = wreq::header::HeaderMap::new();
+                  let mut order = wreq::header::OrigHeaderMap::new();
+                  for (name, value) in &request.headers {
+                    if name.eq_ignore_ascii_case("content-length") {
+                      continue;
+                    }
+                    if let (Ok(name), Ok(value)) = (wreq::header::HeaderName::from_bytes(name.as_bytes()), wreq::header::HeaderValue::from_str(value)) {
+                      order.insert(name.clone());
+                      map.append(name, value);
+                    }
+                  }
+                  builder = builder.headers(map).orig_headers(order);
+                  if let Some(body) = &request.body {
+                    builder = builder.body(body.clone());
+                  }
+                  let response = tokio::time::timeout(std::time::Duration::from_secs(15), builder.send())
+                    .await
+                    .map_err(|_| format!("request timed out after 15s: {}", request.url))?
+                    .map_err(|error| format!("request failed: {error:?}"))?;
+                  let status = response.status().as_u16();
+                  let mut headers: Vec<(String, String)> = Vec::new();
+                  for (name, value) in response.headers() {
+                    let name = name.as_str().to_ascii_lowercase();
+                    let value = value.to_str().unwrap_or_default().to_string();
+                    // Preserve every Set-Cookie header independently: combining them
+                    // with commas corrupts Expires attributes and the cookie jar.
+                    if name == "set-cookie" {
+                      headers.push((name, value));
+                    } else if let Some((_, existing)) = headers.iter_mut().find(|(existing, _)| *existing == name) {
+                      existing.push_str(", ");
+                      existing.push_str(&value);
+                    } else {
+                      headers.push((name, value));
+                    }
+                  }
+                  let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), response.bytes())
+                    .await
+                    .map_err(|_| format!("response body timed out after 15s: {}", request.url))?
+                    .map_err(|error| format!("response body failed: {error:?}"))?;
+                  Ok::<crate::http::HttpResponse, String>(crate::http::HttpResponse::new(status, headers, bytes.to_vec()))
+                }),
+                Err(error) => Err(error.to_string()),
+              };
+              wreq_result.map_err(|wreq_error| format!("curl primary failed: {curl_error}; wreq fallback failed: {wreq_error}"))
             }
-            builder = builder.headers(map).orig_headers(order);
-            if let Some(body) = &request.body {
-              builder = builder.body(body.clone());
-            }
-            let response = tokio::time::timeout(std::time::Duration::from_secs(15), builder.send())
-              .await
-              .map_err(|_| format!("request timed out after 15s: {}", request.url))?
-              .map_err(|error| format!("request failed: {error:?}"))?;
-            let status = response.status().as_u16();
-            let mut headers: Vec<(String, String)> = Vec::new();
-            for (name, value) in response.headers() {
-              let name = name.as_str().to_ascii_lowercase();
-              let value = value.to_str().unwrap_or_default().to_string();
-              // Preserve every Set-Cookie header independently: combining them
-              // with commas corrupts Expires attributes and the cookie jar.
-              if name == "set-cookie" {
-                headers.push((name, value));
-              } else if let Some((_, existing)) = headers.iter_mut().find(|(existing, _)| *existing == name) {
-                existing.push_str(", ");
-                existing.push_str(&value);
-              } else {
-                headers.push((name, value));
-              }
-            }
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), response.bytes())
-              .await
-              .map_err(|_| format!("response body timed out after 15s: {}", request.url))?
-              .map_err(|error| format!("response body failed: {error:?}"))?;
-            Ok::<crate::http::HttpResponse, String>(crate::http::HttpResponse::new(status, headers, bytes.to_vec()))
-          }),
-          Err(error) => Err(error.to_string()),
-        };
-        let result = match result {
-          Ok(response) => Ok(response),
-          Err(wreq_error) => {
-            if std::env::var_os("CF_LOG").is_some() {
-              eprintln!("         hybrid wreq failed ({wreq_error}); retrying with curl");
-            }
-            match run_curl(&fallback_request, &fallback_proxy, &fallback_scratch) {
-              Ok(response) => {
-                if std::env::var_os("CF_LOG").is_some() {
-                  eprintln!("         hybrid curl fallback -> {} ({} bytes)", response.status, response.body.len());
-                }
-                Ok(response)
-              }
-              Err(curl_error) => Err(format!("wreq failed: {wreq_error}; curl fallback failed: {curl_error}")),
-            }
-          }
-        };
+          };
+
         if std::env::var_os("CF_LOG").is_some() {
           match &result {
             Ok(response) => eprintln!("         hybrid {method_label} {url_label} -> {} ({} bytes, {:.0} ms)", response.status, response.body.len(), started.elapsed().as_secs_f64() * 1000.0),
@@ -409,6 +412,7 @@ impl crate::http::Transport for HybridTransport {
           Err(reason) => reply.fail(reason),
         }
       });
+
     } else {
       let proxy = self.proxy.clone();
       let scratch = std::env::temp_dir().join(format!("cf-hybrid-{}-{}", std::process::id(), self.counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
@@ -424,6 +428,7 @@ fn run_curl(request: &crate::http::HttpRequest, proxy: &Option<String>, scratch:
   let dump = scratch.with_extension("headers");
   let payload = scratch.with_extension("body");
   let curl_bin = std::env::var("CF_CURL_BIN").unwrap_or_else(|_| "curl".to_string());
+  let is_cloudflare = url::Url::parse(&request.url).ok().map(|url| url.host_str() == Some("challenges.cloudflare.com")).unwrap_or(false);
   let mut command = std::process::Command::new(&curl_bin);
   // No --compressed: it makes curl send Accept-Encoding, which some player
   // WAFs (filemars.net) reject from non-browser TLS stacks.
@@ -436,7 +441,13 @@ fn run_curl(request: &crate::http::HttpRequest, proxy: &Option<String>, scratch:
       // Some player WAFs (filemars.net) reject the full Chrome UA shape
       // (with the trailing Safari token) from non-Chrome TLS stacks, while
       // the same UA without it passes — see VENDORED.md.
-      let value = if name.eq_ignore_ascii_case("user-agent") { value.strip_suffix(" Safari/537.36").unwrap_or(value) } else { value };
+      // For Cloudflare use curl's native User-Agent, matching the successful
+      // direct curl.exe probe. Do not combine curl's TLS fingerprint with a
+      // spoofed Chrome User-Agent. Player hosts keep their compatibility UA.
+      if is_cloudflare && name.eq_ignore_ascii_case("user-agent") {
+        continue;
+      }
+      let value = if !is_cloudflare && name.eq_ignore_ascii_case("user-agent") { value.strip_suffix(" Safari/537.36").unwrap_or(value) } else { value };
       command.arg("-H").arg(format!("{name}: {value}"));
     }
   }

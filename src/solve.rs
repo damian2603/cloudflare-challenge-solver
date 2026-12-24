@@ -725,6 +725,7 @@ mod tests {
     .expect("healthy thread");
   }
 
+  #[cfg(target_os = "linux")]
   #[test]
   fn concurrent_sessions_keep_their_own_time_zone() {
     initialise_engine(None);
@@ -747,5 +748,18 @@ mod tests {
         assert_eq!(parts[3], hour, "{line}");
       }
     }
+  }
+
+  #[cfg(not(target_os = "linux"))]
+  #[test]
+  fn different_time_zones_are_rejected_without_linker_wrap() {
+    initialise_engine(None);
+    assert!(!session::zone::per_thread());
+
+    let first = "Europe/Berlin";
+    session::zone::claim(first).expect("first process-wide zone");
+    session::zone::claim(first).expect("reclaiming the same zone");
+    let error = session::zone::claim("America/New_York").expect_err("a second zone must be rejected");
+    assert!(error.contains("time zone is process wide"), "{error}");
   }
 }

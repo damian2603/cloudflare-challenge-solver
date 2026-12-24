@@ -67,6 +67,9 @@ cargo build --release
 | `--unsafe-gpu` | lets that identity use another Apple GPU class |
 | `--clearance` | print the request headers to reuse, instead of the body |
 | `--embedded` | run a normal page and handle an embedded Turnstile widget |
+| `--sitekey <key>` | render a standalone Turnstile widget at the hostname in `<url>` without fetching the target page |
+| `--action <value>` | optional Turnstile action for sitekey mode |
+| `--cdata <value>` | optional Turnstile cData for sitekey mode |
 | `--eval-file <path>` | evaluate a JavaScript file in the page context (embedded mode) |
 | `--json` | print the result as one JSON object |
 | `--rounds <n>` | challenges to solve in one call, default 3 |
@@ -74,6 +77,14 @@ cargo build --release
 | `--repeat <n>` `--concurrency <n>` | load mode, one seed per solve, prints aggregate stats |
 
 `CF_LOG=1` prints the run's timeline.
+
+Sitekey mode example (the hostname in the URL must be authorized for the sitekey):
+
+```sh
+./target/release/cf-solve https://example.com/login --sitekey 0x4AAAA... --wait 60 --json
+```
+
+In this mode the target URL is used only as the synthetic document URL; its page is not fetched. The solver explicitly loads the Turnstile API and renders one widget. `--action` and `--cdata` are optional and should be supplied only when the target widget uses them.
 
 ## Site suite
 

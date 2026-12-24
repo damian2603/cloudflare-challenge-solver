@@ -127,9 +127,7 @@ fn run(worker: ObjId, url: String, origin: String, isolated: bool, module: bool,
   net::install(backend);
   let realm = create_realm(scope, &url, &origin, isolated, &name);
   let created = begun.elapsed().as_secs_f64() * 1000.0;
-  if let Ok(directory) = std::env::var("CF_DUMP_WORKERS") {
-    let _ = std::fs::write(format!("{directory}/worker-{worker}.js"), &source);
-  }
+  crate::impls::worker::dump_worker_source(worker, &url, module, "thread", &source);
   if module {
     crate::impls::scripts::load_and_evaluate_module(scope, realm, &url, Some(source));
   } else {
